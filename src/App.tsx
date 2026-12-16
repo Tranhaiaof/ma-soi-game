@@ -381,37 +381,16 @@ function encodeQrMatrix(text) {
   return bestGrid;
 }
 
-function QrCodeSvg({ value, size = 192 }) {
-  const matrix = useMemo(() => encodeQrMatrix(value), [value]);
-  const dim = matrix.length;
-  const quiet = 2;
-  const total = dim + quiet * 2;
-
+function QRCodeSVG({ value, text, size = 148 }) {
+  const qrData = value || text || window.location.href;
   return (
-    <svg
+    <img
+      src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=${encodeURIComponent(qrData)}`}
+      alt="Mã QR vào phòng"
       width={size}
       height={size}
-      viewBox={`0 0 ${total} ${total}`}
-      shapeRendering="crispEdges"
-      className="rounded-xl bg-white p-2 shadow-inner"
-      aria-label="Mã QR tham gia phòng"
-    >
-      <rect x="0" y="0" width={total} height={total} fill="#ffffff" />
-      {matrix.map((row, r) =>
-        row.map((cell, c) =>
-          cell === 1 ? (
-            <rect
-              key={`${r}-${c}`}
-              x={c + quiet}
-              y={r + quiet}
-              width="1"
-              height="1"
-              fill="#090710"
-            />
-          ) : null
-        )
-      )}
-    </svg>
+      className="rounded-lg block"
+    />
   );
 }
 
