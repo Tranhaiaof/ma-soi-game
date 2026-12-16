@@ -1072,7 +1072,7 @@ export default function App() {
 
   // Chat Drawer & Unread Tracking
   const [chatOpen, setChatOpen] = useState(false);
-  const [activeChatChannel, setActiveChatChannel] = useState('wolves');
+  const [activeChatChannel, setActiveChatChannel] = useState('village');
   const [chatInput, setChatInput] = useState('');
   const [lastReadChatTs, setLastReadChatTs] = useState(0);
 
@@ -1304,259 +1304,78 @@ export default function App() {
   };
 
   // ==========================================================================
-  // HOST ROOM CREATION, SEAT REORDERING & PRESETS
+  // CHAT SYSTEM (VILLAGE GROUP CHAT + WOLVES / LOVERS / GRAVEYARD)
   // ==========================================================================
 
-  const handleCreateHostRoom = async () => {
-    if (!user) return;
-    soundEngine.playClick();
-    const code = generateRoomCode();
-    const now = Date.now();
-    const initialMap = {};
-    for (let i = 1; i <= 6; i++) {
-      const pid = `lp_host_${i}`;
-      initialMap[pid] = {
-        id: pid,
-        name: `Người chơi ${i}`,
-        avatar: AVATARS[(i - 1) % AVATARS.length].id,
-        isRemote: false,
-        seatOrder: i,
-        joinedAt: now + i,
-      };
-    }
-    setRoleCounts(suggestRolesForCount(6));
+  const isHostView = clientMode === 'host' && !simulatedPlayerId;
+  const canUseRoomChat = Boolean(roomCode) && (isHostView || Boolean(activeLobbyPlayer || activeClientPlayer));
 
-    const newRoom = {
-      roomCode: code,
-      hostUid: user.uid,
-      status: 'lobby',
-      remotePlayers: initialMap,
-      game: null,
-      roleAck: {},
-      remoteActions: {},
-      hunterAction: null,
-      discussionReady: {},
-      votes: {},
-      verdictVotes: {},
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    try {
-      await setDoc(getRoomDocRef(code), newRoom);
-      try {
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ roomCode: code, mode: 'host' }));
-      } catch (e) {}
-      setRoomCode(code);
-      setRoomData(newRoom);
-      setClientMode('host');
-      setSetupError('');
-    } catch (e) {
-      console.error('Error creating room:', e);
-    }
-  };
-
-  const handleLeaveRoom = () => {
-    soundEngine.playClick();
-    try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch (e) {}
-    setMyPlayerId(null);
-    setSimulatedPlayerId(null);
-    setRoomCode('');
-    setRoomData(null);
-    setClientMode('landing');
-  };
-
-  const handleApplyPreset = async (preset) => {
-    soundEngine.playClick();
-    const nextCounts = { ...emptyRoleCounts(), ...preset.roles };
-    setRoleCounts(nextCounts);
-    setSetupError('');
-
-    // Adjust offline players if lobby has fewer than preset count
-    if (roomData && lobbyPlayers.length < preset.count) {
-      const patch = {};
-      const now = Date.now();
-      for (let i = lobbyPlayers.length + 1; i <= preset.count; i++) {
-        const pid = `lp_pre_${now}_${i}`;
-        patch[`remotePlayers.${pid}`] = {
-          id: pid,
-          name: DEFAULT_SAMPLE_PLAYERS[i - 1] || `Người chơi ${i}`,
-          avatar: AVATARS[(i - 1) % AVATARS.length].id,
-          isRemote: false,
-          seatOrder: i,
-          joinedAt: now + i,
-        };
+  const availableChatChannels = useMemo(() => {
+    if (!canUseRoomChat) return [];
+    const list = [
+      { id: 'village', label: '💬 Chat Làng', cls: 'text-amber-200 border-amber-400/50' },
+    ];
+    if (!isHostView && game && activeClientPlayer) {
+      if (activeClientPlayer.alive && huntsWithWolves(activeClientPlayer)) {
+        list.push({ id: 'wolves', label: '🐺 Bầy Sói', cls: 'text-red-300 border-red-500/50' });
       }
-      await writeRoomPatch(patch);
-    }
-  };
-
-  const handleAddOfflinePlayer = async () => {
-    if (!roomData) return;
-    const trimmed = offlinePlayerName.trim();
-    if (!trimmed) return;
-    if (lobbyPlayers.length >= 18) return setSetupError('Tối đa 18 người chơi.');
-    const pid = `lp_${Date.now()}_${Math.floor(Math.random() * 999)}`;
-    const nextOrder = lobbyPlayers.length + 1;
-    setOfflinePlayerName('');
-    setSetupError('');
-    soundEngine.playClick();
-    await writeRoomPatch({
-      [`remotePlayers.${pid}`]: {
-        id: pid,
-        name: trimmed,
-        avatar: AVATARS[lobbyPlayers.length % AVATARS.length].id,
-        isRemote: false,
-        seatOrder: nextOrder,
-        joinedAt: Date.now(),
-      },
-    });
-  };
-
-  const handleMoveSeat = async (index, dir) => {
-    const swapIdx = index + dir;
-    if (swapIdx < 0 || swapIdx >= lobbyPlayers.length) return;
-    soundEngine.playClick();
-    const a = lobbyPlayers[index];
-    const b = lobbyPlayers[swapIdx];
-    await writeRoomPatch({
-      [`remotePlayers.${a.id}.seatOrder`]: swapIdx + 1,
-      [`remotePlayers.${b.id}.seatOrder`]: index + 1,
-    });
-  };
-
-  const handleCycleLobbyAvatar = async (lp) => {
-    soundEngine.playClick();
-    const curIdx = AVATARS.findIndex((a) => a.id === lp.avatar);
-    const nextAv = AVATARS[(curIdx + 1) % AVATARS.length].id;
-    await writeRoomPatch({ [`remotePlayers.${lp.id}.avatar`]: nextAv });
-  };
-
-  const handleRemoveLobbyPlayer = async (pid) => {
-    if (!roomData) return;
-    soundEngine.playClick();
-    await writeRoomPatch({ [`remotePlayers.${pid}`]: deleteField() });
-  };
-
-  const handleRenameLobbyPlayer = async (pid, newName) => {
-    if (!roomData) return;
-    await writeRoomPatch({ [`remotePlayers.${pid}.name`]: newName });
-  };
-
-  // ==========================================================================
-  // PLAYER JOIN ROOM (WITH AVATAR & AUTO-RECONNECT SAVE)
-  // ==========================================================================
-
-  const handlePlayerJoinRoom = async () => {
-    if (!user) return;
-    const cleanCode = joinInputCode.trim().toUpperCase();
-    const cleanName = joinInputName.trim();
-    if (!cleanCode) return setJoinError('Vui lòng nhập mã phòng 6 ký tự.');
-    if (!cleanName) return setJoinError('Vui lòng nhập tên của bạn.');
-    setJoinError('');
-    soundEngine.playClick();
-
-    if (cleanCode !== roomCode) setRoomCode(cleanCode);
-
-    try {
-      const snap = await getDoc(getRoomDocRef(cleanCode));
-      if (!snap.exists()) {
-        setJoinError(`Không tìm thấy phòng "${cleanCode}". Hãy kiểm tra lại mã QR.`);
-        return;
+      if (game.lovers?.includes(activeClientPlayer.id)) {
+        list.push({ id: 'lovers', label: '💘 Cặp Đôi', cls: 'text-pink-300 border-pink-500/50' });
       }
-      const data = snap.data();
-      const existingMap = data.remotePlayers || {};
-      const existingList = Object.values(existingMap);
-      const existingByName = existingList.find(
-        (p) => p.name.trim().toLowerCase() === cleanName.toLowerCase()
-      );
-
-      let assignedId = existingByName?.id;
-      if (!assignedId) {
-        if (data.status === 'playing') {
-          setJoinError('Ván chơi đã bắt đầu! Hãy nhập đúng tên bạn đã dùng trong phòng để kết nối lại.');
-          return;
-        }
-        if (existingList.length >= 18) return setJoinError('Phòng đã đầy (tối đa 18 người).');
-        assignedId = `lp_r_${user.uid.slice(0, 6)}_${Date.now()}`;
+      if (!activeClientPlayer.alive) {
+        list.push({ id: 'graveyard', label: '🪦 Nghĩa Địa', cls: 'text-slate-300 border-slate-500/50' });
       }
-
-      const playerPayload = {
-        id: assignedId,
-        name: existingByName ? existingByName.name : cleanName,
-        avatar: joinAvatar || existingByName?.avatar || AVATARS[existingList.length % AVATARS.length].id,
-        isRemote: true,
-        uid: user.uid,
-        seatOrder: existingByName?.seatOrder || existingList.length + 1,
-        joinedAt: existingByName?.joinedAt || Date.now(),
-      };
-
-      try {
-        localStorage.setItem(
-          SESSION_STORAGE_KEY,
-          JSON.stringify({
-            roomCode: cleanCode,
-            mode: 'player',
-            playerId: assignedId,
-            playerName: playerPayload.name,
-            avatar: playerPayload.avatar,
-          })
-        );
-      } catch (e) {}
-
-      setMyPlayerId(assignedId);
-      setClientMode('player');
-      await updateDoc(getRoomDocRef(cleanCode), {
-        [`remotePlayers.${assignedId}`]: playerPayload,
-        updatedAt: Date.now(),
-      });
-    } catch (e) {
-      setJoinError('Lỗi kết nối máy chủ. Vui lòng thử lại.');
-    }
-  };
-
-  // ==========================================================================
-  // CHAT SYSTEM (WOLVES / LOVERS / GRAVEYARD)
-  // ==========================================================================
-
-  const availablePlayerChatChannels = useMemo(() => {
-    if (!game || !activeClientPlayer) return [];
-    const list = [];
-    if (activeClientPlayer.alive && huntsWithWolves(activeClientPlayer)) {
-      list.push({ id: 'wolves', label: '🐺 Bầy Sói', cls: 'text-red-300 border-red-500/50' });
-    }
-    if (game.lovers?.includes(activeClientPlayer.id)) {
-      list.push({ id: 'lovers', label: '💘 Cặp Đôi', cls: 'text-pink-300 border-pink-500/50' });
-    }
-    if (!activeClientPlayer.alive) {
-      list.push({ id: 'graveyard', label: '🪦 Nghĩa Địa', cls: 'text-slate-300 border-slate-500/50' });
     }
     return list;
-  }, [game, activeClientPlayer]);
+  }, [canUseRoomChat, isHostView, game, activeClientPlayer]);
 
   useEffect(() => {
-    if (availablePlayerChatChannels.length > 0 && !availablePlayerChatChannels.some((c) => c.id === activeChatChannel)) {
-      setActiveChatChannel(availablePlayerChatChannels[0].id);
+    if (availableChatChannels.length > 0 && !availableChatChannels.some((c) => c.id === activeChatChannel)) {
+      setActiveChatChannel(availableChatChannels[0].id);
     }
-  }, [availablePlayerChatChannels, activeChatChannel]);
+  }, [availableChatChannels, activeChatChannel]);
+
+  const chatSenderId = isHostView ? 'host_gm' : activeClientPlayerId;
 
   const unreadChatCount = useMemo(() => {
-    if (availablePlayerChatChannels.length === 0) return 0;
-    const allowedIds = new Set(availablePlayerChatChannels.map((c) => c.id));
-    return chats.filter((m) => allowedIds.has(m.channel) && (m.ts || 0) > lastReadChatTs && m.senderId !== activeClientPlayerId).length;
-  }, [chats, availablePlayerChatChannels, lastReadChatTs, activeClientPlayerId]);
+    if (availableChatChannels.length === 0) return 0;
+    const allowedIds = new Set(availableChatChannels.map((c) => c.id));
+    return chats.filter(
+      (m) => allowedIds.has(m.channel) && (m.ts || 0) > lastReadChatTs && m.senderId !== chatSenderId
+    ).length;
+  }, [chats, availableChatChannels, lastReadChatTs, chatSenderId]);
+
+  const chatSendRestriction = useMemo(() => {
+    if (activeChatChannel !== 'village') return null;
+    if (isHostView) return null;
+    if (!game || roomData?.status === 'lobby' || game.phase === 'game_over') return null;
+    if (activeClientPlayer && !activeClientPlayer.alive) {
+      return '🪦 Bạn đã chết — hãy chuyển sang kênh Nghĩa Địa để trò chuyện.';
+    }
+    if (game.phase === 'night') {
+      return '🌙 Ban đêm Chat Làng tạm khóa tới khi trời sáng (Sói & Cặp đôi vẫn chat ở kênh riêng).';
+    }
+    return null;
+  }, [activeChatChannel, isHostView, game, roomData?.status, activeClientPlayer]);
 
   const handleSendChat = async () => {
     const text = chatInput.trim();
-    if (!text || !roomCode || !activeClientPlayer) return;
+    if (!text || !roomCode || chatSendRestriction) return;
+    const senderName = isHostView
+      ? '👑 Quản trò'
+      : activeClientPlayer?.name || activeLobbyPlayer?.name || 'Người chơi';
+    const senderAvatar = isHostView
+      ? 'av9'
+      : activeClientPlayer?.avatar || activeLobbyPlayer?.avatar || AVATARS[0].id;
     setChatInput('');
     soundEngine.playClick();
     try {
       await addDoc(getChatColRef(roomCode), {
         channel: activeChatChannel,
-        senderId: activeClientPlayer.id,
-        senderName: activeClientPlayer.name,
-        senderAvatar: activeClientPlayer.avatar || AVATARS[0].id,
+        senderId: chatSenderId || 'unknown',
+        senderName,
+        senderAvatar,
+        isHost: isHostView,
         text,
         ts: Date.now(),
       });
@@ -3122,6 +2941,26 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {canUseRoomChat && (
+              <button
+                onClick={() => {
+                  soundEngine.playClick();
+                  setChatOpen(true);
+                  setLastReadChatTs(Date.now());
+                }}
+                className="relative px-2.5 py-2 rounded-lg bg-purple-900/70 border border-amber-400/50 text-amber-200 text-xs font-bold flex items-center gap-1 hover:bg-purple-800/80"
+                title="Mở Chat Nhóm & Kênh Bí Mật"
+              >
+                <MessageSquare className="w-4 h-4 text-amber-300" />
+                <span className="hidden sm:inline">Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 border border-white text-white text-[10px] font-black flex items-center justify-center animate-bounce">
+                    {unreadChatCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             {clientMode === 'host' && roomCode && (
               <button onClick={() => setShowQrModal(true)} className="px-2.5 py-2 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 text-xs font-bold flex items-center gap-1">
                 <QrCode className="w-4 h-4 text-amber-400" />
@@ -3432,7 +3271,7 @@ export default function App() {
 
             {/* Lobby Players with Seat Reorder & Avatar Cycle */}
             <section className="rounded-2xl bg-[#120e1e]/90 border border-purple-500/25 p-4 sm:p-5 shadow-xl space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="font-bold text-base text-amber-100 flex items-center gap-2">
                   <Users className="w-5 h-5 text-amber-400" /> Ghế Ngồi Vòng Tròn ({lobbyPlayers.length})
                 </h3>
@@ -3440,6 +3279,172 @@ export default function App() {
               </div>
 
               <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={offlinePlayerName}
+                  onChange={(e) => setOfflinePlayerName(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleAddOfflinePlayer()}
+                  placeholder="Thêm tên người chơi (dùng chung máy Quản trò)..."
+                  className="flex-1 bg-slate-950/80 border border-purple-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddOfflinePlayer}
+                  className="px-4 py-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-xs hover:bg-amber-500/30 flex items-center gap-1 shrink-0"
+                >
+                  <Plus className="w-4 h-4" /> Thêm
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {lobbyPlayers.map((lp, idx) => {
+                  const av = getAvatarMeta(lp.avatar);
+                  return (
+                    <div
+                      key={lp.id}
+                      className="p-2.5 rounded-xl bg-slate-950/75 border border-purple-500/30 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className="text-[10px] font-black text-amber-400 w-4 text-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCycleLobbyAvatar(lp)}
+                          className={`w-8 h-8 rounded-lg bg-gradient-to-br ${av.bg} border ${av.ring} flex items-center justify-center text-base shrink-0 hover:scale-105 transition`}
+                          title="Đổi Avatar"
+                        >
+                          {av.icon}
+                        </button>
+                        <input
+                          type="text"
+                          value={lp.name}
+                          onChange={(e) => handleRenameLobbyPlayer(lp.id, e.target.value)}
+                          className="bg-transparent text-xs font-bold text-white w-full min-w-0 focus:outline-none focus:text-amber-200"
+                        />
+                        {lp.isRemote && (
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="Đã kết nối từ điện thoại riêng" />
+                        )}
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveSeat(idx, -1)}
+                          className="p-1 text-slate-400 hover:text-amber-300 disabled:opacity-25"
+                          title="Chuyển ghế lên"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === lobbyPlayers.length - 1}
+                          onClick={() => handleMoveSeat(idx, 1)}
+                          className="p-1 text-slate-400 hover:text-amber-300 disabled:opacity-25"
+                          title="Chuyển ghế xuống"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSimulatedPlayerId(lp.id)}
+                          className="p-1 text-purple-300 hover:text-amber-300"
+                          title="Xem thử màn hình điện thoại người này"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLobbyPlayer(lp.id)}
+                          className="p-1 text-slate-500 hover:text-red-400"
+                          title="Xóa người chơi"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Role Distribution (3 Factions) */}
+            <section className="rounded-2xl bg-[#120e1e]/90 border border-purple-500/25 p-4 sm:p-5 shadow-xl space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-base text-amber-100 flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-amber-400" /> Phân Bổ Vai Trò (3 Phe)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Đã chọn:{' '}
+                    <strong className={totalRolesSelected === lobbyPlayers.length ? 'text-emerald-400' : 'text-red-400'}>
+                      {totalRolesSelected}/{lobbyPlayers.length} lá
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setRoleCounts(suggestRolesForCount(lobbyPlayers.length));
+                    setSetupError('');
+                  }}
+                  className="px-3 py-2 rounded-xl bg-purple-900/70 border border-purple-400/40 text-xs font-bold text-amber-200 hover:bg-purple-800/80 flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Tự đề xuất theo {lobbyPlayers.length} người
+                </button>
+              </div>
+
+              {[
+                { title: '🛡️ PHE DÂN LÀNG', ids: VILLAGER_ROLE_IDS, headingCls: 'text-emerald-300' },
+                { title: '🐺 PHE MA SÓI', ids: WOLF_ROLE_IDS, headingCls: 'text-red-400' },
+                { title: '🎭 PHE THỨ BA (ĐỘC LẬP)', ids: THIRD_PARTY_ROLE_IDS, headingCls: 'text-purple-300' },
+              ].map((group) => (
+                <div key={group.title} className="space-y-2">
+                  <p className={`text-xs font-black tracking-wider ${group.headingCls}`}>{group.title}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {group.ids.map((roleId) => {
+                      const r = ROLES[roleId];
+                      const count = roleCounts[roleId] || 0;
+                      return (
+                        <div
+                          key={roleId}
+                          className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 transition ${
+                            count > 0 ? r.bg : 'bg-slate-950/60 border-slate-800/80 opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="text-2xl shrink-0">{r.icon}</span>
+                            <div className="min-w-0">
+                              <p className={`text-xs font-black ${r.color}`}>{r.name}</p>
+                              <p className="text-[10px] text-slate-400 line-clamp-1">{r.shortDesc}</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleRoleCountChange(roleId, -1)}
+                              className="w-7 h-7 rounded-lg bg-slate-900/90 border border-slate-700 hover:border-amber-400 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-5 text-center text-xs font-black text-white">{count}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRoleCountChange(roleId, 1)}
+                              className="w-7 h-7 rounded-lg bg-slate-900/90 border border-slate-700 hover:border-amber-400 flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </section>
+
             {/* Timer & Rules Panel (Before Starting) */}
             <section className="rounded-2xl bg-[#120e1e]/90 border border-purple-500/25 p-4 sm:p-5 shadow-xl space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3811,20 +3816,8 @@ export default function App() {
                     <span className="font-bold text-amber-400 mr-2">[{l.type === 'night' ? `Đêm ${l.round}` : `Ngày ${l.round}`}]</span>
                     {l.text}
                   </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button onClick={handleStartGame} className="flex-1 py-4 rounded-2xl bg-gradient-to-r from-red-700 to-amber-600 text-white font-black text-base">CHƠI VÁN MỚI (GIỮ PHÒNG)</button>
-              <button onClick={handleBackToLobby} className="px-6 py-4 rounded-2xl bg-slate-800 text-slate-200 font-bold text-sm">Về Sảnh Chờ</button>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {/* FLOATING SECRET CHAT BUTTON (FOR ELIGIBLE PLAYERS) */}
-      {(clientMode === 'player' || simulatedPlayerId) && availablePlayerChatChannels.length > 0 && (
+      {/* FLOATING GROUP & SECRET CHAT BUTTON */}
+      {canUseRoomChat && availableChatChannels.length > 0 && (
         <button
           onClick={() => {
             soundEngine.playClick();
@@ -3834,7 +3827,7 @@ export default function App() {
           className="fixed bottom-5 right-5 z-40 px-4 py-3.5 rounded-2xl bg-gradient-to-r from-purple-700 to-red-700 border-2 border-amber-400/70 text-white font-black text-xs shadow-2xl flex items-center gap-2 hover:scale-105 transition"
         >
           <MessageSquare className="w-4 h-4 text-amber-300" />
-          <span>Chat Bí Mật</span>
+          <span>{availableChatChannels.length > 1 ? 'Chat Nhóm / Phe' : 'Chat Nhóm'}</span>
           {unreadChatCount > 0 && (
             <span className="w-5 h-5 rounded-full bg-red-500 border border-white text-[10px] font-black flex items-center justify-center animate-bounce">
               {unreadChatCount}
@@ -3843,17 +3836,17 @@ export default function App() {
         </button>
       )}
 
-      {/* SECRET CHAT DRAWER MODAL */}
-      {chatOpen && availablePlayerChatChannels.length > 0 && (
+      {/* GROUP & SECRET CHAT DRAWER MODAL */}
+      {chatOpen && availableChatChannels.length > 0 && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4">
-          <div className="w-full max-w-md h-[75vh] rounded-3xl bg-[#120d1f] border border-amber-500/40 flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 bg-purple-950/70 border-b border-purple-500/30 flex items-center justify-between">
-              <div className="flex gap-1.5">
-                {availablePlayerChatChannels.map((ch) => (
+          <div className="w-full max-w-md h-[78vh] rounded-3xl bg-[#120d1f] border border-amber-500/40 flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 bg-purple-950/70 border-b border-purple-500/30 flex items-center justify-between gap-2">
+              <div className="flex gap-1.5 overflow-x-auto">
+                {availableChatChannels.map((ch) => (
                   <button
                     key={ch.id}
                     onClick={() => setActiveChatChannel(ch.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-black border ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black border shrink-0 ${
                       activeChatChannel === ch.id ? 'bg-amber-500 text-slate-950 border-amber-300' : 'bg-slate-950/60 text-slate-300 border-purple-500/20'
                     }`}
                   >
@@ -3861,21 +3854,25 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <button onClick={() => { setChatOpen(false); setLastReadChatTs(Date.now()); }} className="p-1 text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
+              <button onClick={() => { setChatOpen(false); setLastReadChatTs(Date.now()); }} className="p-1 text-slate-400 hover:text-white shrink-0"><X className="w-5 h-5" /></button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
               {chats.filter((m) => m.channel === activeChatChannel).length === 0 ? (
-                <p className="text-center text-xs text-slate-500 pt-10">Chưa có tin nhắn nào trong kênh này...</p>
+                <p className="text-center text-xs text-slate-500 pt-10">
+                  {activeChatChannel === 'village'
+                    ? 'Chào mừng vào phòng! Hãy gửi lời chào cả làng tại đây...'
+                    : 'Chưa có tin nhắn bí mật nào trong kênh này...'}
+                </p>
               ) : (
                 chats
                   .filter((m) => m.channel === activeChatChannel)
                   .map((m) => {
-                    const isMe = m.senderId === activeClientPlayerId;
+                    const isMe = m.senderId === chatSenderId;
                     return (
                       <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                        <span className="text-[10px] text-slate-400 mb-0.5 px-1">
-                          {getAvatarMeta(m.senderAvatar).icon} {m.senderName}
+                        <span className={`text-[10px] mb-0.5 px-1 ${m.isHost ? 'text-amber-300 font-bold' : 'text-slate-400'}`}>
+                          {m.isHost ? '' : `${getAvatarMeta(m.senderAvatar).icon} `}{m.senderName}
                         </span>
                         <div className={`px-3 py-2 rounded-2xl text-xs max-w-[82%] ${isMe ? 'bg-amber-500 text-slate-950 font-semibold' : 'bg-slate-900 border border-purple-500/30 text-slate-100'}`}>
                           {m.text}
@@ -3886,18 +3883,26 @@ export default function App() {
               )}
             </div>
 
-            <div className="p-3 bg-slate-950/80 border-t border-purple-500/20 flex gap-2">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
-                placeholder="Nhắn tin bí mật..."
-                className="flex-1 bg-slate-900 border border-purple-500/30 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-400"
-              />
-              <button onClick={handleSendChat} className="px-4 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black">
-                <Send className="w-4 h-4" />
-              </button>
+            <div className="p-3 bg-slate-950/80 border-t border-purple-500/20">
+              {chatSendRestriction ? (
+                <p className="text-center text-[11px] text-amber-300/90 py-1.5 font-semibold">
+                  {chatSendRestriction}
+                </p>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
+                    placeholder={activeChatChannel === 'village' ? 'Nhắn tin cho cả làng...' : 'Nhắn tin bí mật trong phe...'}
+                    className="flex-1 bg-slate-900 border border-purple-500/30 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <button onClick={handleSendChat} className="px-4 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-black">
+                    <Send className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -4032,8 +4037,9 @@ export default function App() {
 
                   {dashboardTab === 'chats' && (
                     <div className="space-y-3">
-                      <div className="flex gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
                         {[
+                          { id: 'village', label: '💬 Chat Làng' },
                           { id: 'wolves', label: '🐺 Bầy Sói' },
                           { id: 'lovers', label: '💘 Cặp Đôi' },
                           { id: 'graveyard', label: '🪦 Nghĩa Địa' },
