@@ -6,11 +6,11 @@ import {
   getFirestore, doc, setDoc, getDoc, onSnapshot, updateDoc, deleteField, collection, addDoc
 } from 'firebase/firestore';
 import {
-  Moon, Sun, Volume2, VolumeX, Mic, MicOff, Eye, Skull, Heart,
+  Moon, Sun, Volume2, VolumeX, Mic, MicOff, Eye,
   Sparkles, Users, Plus, Minus, Trash2, Play, Pause, RotateCcw,
   Lock, Unlock, AlertTriangle, Check, X, Award, Crosshair,
-  Flame, Crown, Undo2, RefreshCw, Gavel, Timer, ShieldAlert, Zap, QrCode,
-  Smartphone, Copy, Share2, Wifi, WifiOff, LogIn, ArrowLeft, Fingerprint,
+  Flame, Crown, Undo2, RefreshCw, Timer, ShieldAlert, Zap, QrCode,
+  Smartphone, Copy, Share2, Wifi, WifiOff, LogIn, Fingerprint,
   SkipForward, Monitor, MessageSquare, Send, BookOpen, SunMedium, ArrowUp,
   ArrowDown, Music, LogOut
 } from 'lucide-react';
@@ -28,10 +28,14 @@ const FALLBACK_FIREBASE_CONFIG = {
   appId: "1:414187916989:web:35d17b4ecc6bad0ad031d4"
 };
 
-const firebaseConfig =
-  typeof __firebase_config !== 'undefined' && __firebase_config
-    ? JSON.parse(__firebase_config)
-    : FALLBACK_FIREBASE_CONFIG;
+const firebaseConfig = (() => {
+  try {
+    if (typeof __firebase_config !== 'undefined' && __firebase_config) return JSON.parse(__firebase_config);
+  } catch (e) {
+    console.error('Invalid __firebase_config, using fallback:', e);
+  }
+  return FALLBACK_FIREBASE_CONFIG;
+})();
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -1276,6 +1280,11 @@ export default function App() {
       setSetupError('Không tạo được phòng. Vui lòng kiểm tra kết nối mạng hoặc quyền truy cập Firebase.');
       return;
     }
+    setHistory([]);
+    setRunoffIds(null);
+    setHostManualVotes({});
+    setSimPlayerId(null);
+    lockRef.current = '';
     setRoomCode(code);
     setClientMode('host');
     setRoleCounts(suggestRolesForCount(6));
@@ -1565,8 +1574,10 @@ export default function App() {
     const prev = history[history.length - 1];
     setHistory((h) => h.slice(0, -1));
     setGmOpen(false);
+    setRunoffIds(null);
+    setHostManualVotes({});
     lockRef.current = '';
-    await patchRoom({ game: prev, remoteActions: {}, hunterAction: null, votes: {}, verdictVotes: {} });
+    await patchRoom({ game: prev, remoteActions: {}, hunterAction: null, votes: {}, verdictVotes: {}, discussionReady: {}, runoffIds: null });
   };
 
   const handleStartGame = async () => {
@@ -1600,6 +1611,8 @@ export default function App() {
     }
 
     setHistory([]);
+    setRunoffIds(null);
+    setHostManualVotes({});
     lockRef.current = '';
     mismatchSpokenRef.current = false;
     await patchRoom({
@@ -1615,7 +1628,7 @@ export default function App() {
         morningDeaths: [], pendingHunters: [], hunterReturnPhase: 'day_discussion',
         lastHunterBanner: null, accusedId: null, logs: [], victory: null,
       },
-      roleAck: {}, roleClaims: {}, remoteActions: {}, hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {}, reclaimRequests: {},
+      roleAck: {}, roleClaims: {}, remoteActions: {}, hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {}, runoffIds: null, reclaimRequests: {},
     });
   };
 
@@ -1683,8 +1696,12 @@ export default function App() {
     return '';
   }, []);
 
+  const lastSpokenKeyRef = useRef('');
   useEffect(() => {
     if (!isHostView || !game) return;
+    const spokenKey = `${game.phase}_${game.nightStepIndex}_${game.nightResting ? 'r' : 'a'}_${game.nightNumber}_${game.dayNumber}_${game.pendingHunters?.[0] || ''}_${game.accusedId || ''}`;
+    if (lastSpokenKeyRef.current === spokenKey) return;
+    lastSpokenKeyRef.current = spokenKey;
     const sc = getScript(game);
     if (sc && voiceEnabled) speakVietnamese(sc, true);
     if (game.phase === 'day_defense') soundEngine.playHeartbeat();
