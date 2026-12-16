@@ -643,9 +643,11 @@ function LobbyView({
   roomCode, joinUrl, syncStatus, copiedLink, onCopyLink, onRefreshCode, onLeaveRoom,
   lobbyPlayers, offlineName, setOfflineName, onAddOffline, onLoadSample8,
   onCycleAvatar, onRenamePlayer, onMoveSeat, onPreviewPhone, onRemovePlayer,
+  hostPlayerId, hostJoinName, setHostJoinName, onHostJoinAsPlayer, onHostClaimSeat, onHostLeaveSeat,
   roleCounts, totalRolesSelected, onApplyPreset, onAutoSuggest, onRoleChange,
   rules, setRules, setupError, onStartGame,
 }) {
+  const hostSeat = hostPlayerId ? lobbyPlayers.find((p) => p.id === hostPlayerId) : null;
   return (
     <div className="space-y-5">
       {/* SECTION A: ROOM CODE & QR */}
@@ -677,7 +679,7 @@ function LobbyView({
               </div>
             </div>
             <p className="text-xs text-slate-300">
-              Bạn bè quét mã QR hoặc nhập mã <strong>{roomCode}</strong> để vào ghế ngồi bên dưới. Bật nút <strong>Giữa bàn</strong> nếu cả Chủ phòng cũng tham gia chơi.
+              Bạn bè quét mã QR hoặc nhập mã <strong>{roomCode}</strong> để vào ghế ngồi bên dưới. Chủ phòng cũng có thể vừa làm Quản trò vừa chơi ngay trên máy này (xem ô bên dưới).
             </p>
           </div>
         </div>
@@ -698,12 +700,52 @@ function LobbyView({
           </button>
         </div>
 
+        {/* HOST-AS-PLAYER BANNER */}
+        {hostSeat ? (
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-950/80 via-teal-950/60 to-purple-950/70 border-2 border-emerald-400/60 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${getAvatarMeta(hostSeat.avatar).bg} border-2 border-amber-300 flex items-center justify-center text-xl shrink-0`}>
+                {getAvatarMeta(hostSeat.avatar).icon}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-black text-emerald-200">🎮 Đang bật: Chủ phòng kiêm Người chơi ({hostSeat.name})</p>
+                <p className="text-[11px] text-slate-300 leading-relaxed mt-0.5">
+                  Khi vào ván, máy này hiện bài &amp; thao tác như một người chơi, đồng thời chạy ngầm Loa Quản trò tự động. Người chơi dùng chung máy sẽ được mở từ Bảng Quản Trò.
+                </p>
+              </div>
+            </div>
+            <button type="button" onClick={onHostLeaveSeat} className="px-3.5 py-2 rounded-xl bg-slate-950/90 border border-slate-600 hover:border-amber-400 text-xs font-bold text-slate-200 shrink-0">
+              Chuyển về Chỉ làm Quản trò
+            </button>
+          </div>
+        ) : (
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-950/50 via-purple-950/60 to-slate-950/80 border border-amber-400/45 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-black text-amber-200">🎮 Bạn muốn vừa làm Quản trò vừa chơi trên chính máy này?</p>
+              <p className="text-[11px] text-slate-400">Nhập tên của bạn rồi bấm tham gia, hoặc bấm &quot;Ngồi&quot; ở một ghế offline bên dưới.</p>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <input
+                type="text"
+                value={hostJoinName}
+                onChange={(e) => setHostJoinName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onHostJoinAsPlayer()}
+                placeholder="Tên của bạn..."
+                className="w-36 sm:w-40 bg-slate-950/90 border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-300"
+              />
+              <button type="button" onClick={onHostJoinAsPlayer} className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black text-xs hover:brightness-110 shrink-0">
+                🎮 Tôi tham gia chơi
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2">
           <input
             type="text"
             value={offlineName}
             onChange={(e) => setOfflineName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onAddOffline()}
+            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onAddOffline()}
             placeholder="Thêm tên người chơi (dùng chung máy Quản trò)..."
             className="flex-1 bg-slate-950/80 border border-purple-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
           />
@@ -719,8 +761,9 @@ function LobbyView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           {lobbyPlayers.map((lp, idx) => {
             const av = getAvatarMeta(lp.avatar);
+            const isHostSeat = lp.id === hostPlayerId;
             return (
-              <div key={lp.id} className="p-2.5 rounded-xl bg-slate-950/75 border border-purple-500/30 flex items-center justify-between gap-2">
+              <div key={lp.id} className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${isHostSeat ? 'bg-emerald-950/45 border-emerald-400/65' : 'bg-slate-950/75 border-purple-500/30'}`}>
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className="text-[10px] font-black text-amber-400 w-4 text-center shrink-0">{idx + 1}</span>
                   <button
@@ -736,15 +779,24 @@ function LobbyView({
                     key={`${lp.id}_${lp.name}`}
                     defaultValue={lp.name}
                     onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== lp.name) onRenamePlayer(lp.id, v); }}
-                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
                     className="bg-transparent text-xs font-bold text-white w-full min-w-0 focus:outline-none focus:text-amber-200"
                   />
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${lp.isRemote ? 'bg-emerald-400' : 'bg-slate-600'}`}
-                    title={lp.isRemote ? 'Online (điện thoại riêng)' : 'Offline (dùng chung máy)'}
-                  />
+                  {isHostSeat ? (
+                    <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-slate-950 text-[9px] font-black shrink-0">👑 Bạn</span>
+                  ) : (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${lp.isRemote ? 'bg-emerald-400' : 'bg-slate-600'}`}
+                      title={lp.isRemote ? 'Online (điện thoại riêng)' : 'Offline (dùng chung máy)'}
+                    />
+                  )}
                 </div>
                 <div className="flex items-center gap-0.5 shrink-0">
+                  {!hostPlayerId && !lp.isRemote && (
+                    <button type="button" onClick={() => onHostClaimSeat(lp.id)} className="px-1.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-500/35 text-[10px] font-black" title="Ngồi ghế này để chơi trên máy Quản trò">
+                      Ngồi
+                    </button>
+                  )}
                   <button type="button" disabled={idx === 0} onClick={() => onMoveSeat(idx, -1)} className="p-1 text-slate-400 hover:text-amber-300 disabled:opacity-25"><ArrowUp className="w-3.5 h-3.5" /></button>
                   <button type="button" disabled={idx === lobbyPlayers.length - 1} onClick={() => onMoveSeat(idx, 1)} className="p-1 text-slate-400 hover:text-amber-300 disabled:opacity-25"><ArrowDown className="w-3.5 h-3.5" /></button>
                   <button type="button" onClick={() => onPreviewPhone(lp.id)} className="p-1 text-purple-300 hover:text-amber-300" title="Xem thử màn hình điện thoại"><Smartphone className="w-3.5 h-3.5" /></button>
@@ -1069,6 +1121,9 @@ export default function App() {
   // Identity
   const [myPlayerId, setMyPlayerId] = useState(null);
   const [simPlayerId, setSimPlayerId] = useState(null);
+  const [hostPlayerId, setHostPlayerId] = useState(null);   // seat the host plays on this phone
+  const [hostJoinName, setHostJoinName] = useState('');
+  const hostSeatGraceRef = useRef(0);
 
   // Audio + WakeLock + Auto-GM
   const [sfxEnabled, setSfxEnabled] = useState(true);
@@ -1166,7 +1221,7 @@ export default function App() {
       }
       setRoomCode(savedSession.roomCode);
       setJoinCode(savedSession.roomCode);
-      if (savedSession.mode === 'host') setClientMode('host');
+      if (savedSession.mode === 'host') { setHostPlayerId(savedSession.hostPlayerId || null); setClientMode('host'); }
       else {
         setMyPlayerId(savedSession.playerId);
         setClientMode('player');
@@ -1233,10 +1288,21 @@ export default function App() {
     return Object.values(m).sort((a, b) => (a.seatOrder ?? a.joinedAt ?? 0) - (b.seatOrder ?? b.joinedAt ?? 0));
   }, [roomData?.remotePlayers]);
 
-  const activePlayerId = simPlayerId || myPlayerId;
+  // Host roles on this phone:
+  //  - isHostEngine : this phone runs the Auto-GM engine
+  //  - isHostPlaying: host ALSO plays (sits on a seat) -> sees the player screen, GM tools live in the drawer
+  //  - isPureHostView: host only moderates -> sees the full moderator dashboard
+  //  - isHostView   : moderator console (header, QR, lobby, game over) = host and not previewing another phone
+  //  - engineOn     : Auto-GM timers/voice keep running while the host plays (and pause only for a pure host previewing a phone)
+  const isHostEngine = clientMode === 'host';
+  const hostSeatInGame = Boolean(hostPlayerId) && (!game?.players || game.players.some((p) => p.id === hostPlayerId));
+  const isHostPlaying = isHostEngine && !simPlayerId && hostSeatInGame;
+  const isPureHostView = isHostEngine && !simPlayerId && !isHostPlaying;
+  const isHostView = isHostEngine && !simPlayerId;
+  const engineOn = isHostEngine && (!simPlayerId || hostSeatInGame);
+  const activePlayerId = simPlayerId || (isHostPlaying ? hostPlayerId : myPlayerId);
   const activePlayer = game?.players?.find((p) => p.id === activePlayerId) || null;
   const activeLobbyPlayer = lobbyPlayers.find((p) => p.id === activePlayerId) || null;
-  const isHostView = clientMode === 'host' && !simPlayerId;
 
   // Notebook localStorage
   const nbKey = roomCode && activePlayerId ? `masoi_nb_${roomCode}_${activePlayerId}` : null;
@@ -1284,6 +1350,7 @@ export default function App() {
     setRunoffIds(null);
     setHostManualVotes({});
     setSimPlayerId(null);
+    setHostPlayerId(null);
     lockRef.current = '';
     setRoomCode(code);
     setClientMode('host');
@@ -1423,6 +1490,7 @@ export default function App() {
     setRoomData(null);
     setMyPlayerId(null);
     setSimPlayerId(null);
+    setHostPlayerId(null);
     setReclaimMode(false);
     setReclaimTargetId(null);
     setMyReclaimReqId(null);
@@ -1477,7 +1545,113 @@ export default function App() {
 
   const handleRemovePlayer = async (id) => {
     soundEngine.playClick();
+    if (id === hostPlayerId) setHostPlayerId(null);
     await patchRoom({ [`remotePlayers.${id}`]: deleteField() });
+  };
+
+  // ------------------------------------------------------------------------
+  // HOST-AS-PLAYER (one phone = Game Master + player)
+  // ------------------------------------------------------------------------
+
+  // Persist the host seat so a page reload keeps the host in the game
+  useEffect(() => {
+    if (clientMode === 'host' && roomCode) {
+      const sess = { mode: 'host', roomCode, hostPlayerId: hostPlayerId || null };
+      setSavedSession(sess);
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify(sess)); } catch (e) {}
+    }
+  }, [clientMode, roomCode, hostPlayerId]);
+
+  // Drop a stale seat (restored from localStorage but no longer in the room)
+  useEffect(() => {
+    if (!hostPlayerId || !roomData) return;
+    if (Date.now() - hostSeatGraceRef.current < 5000) return; // just claimed: wait for the snapshot
+    const inLobby = lobbyPlayers.some((p) => p.id === hostPlayerId);
+    const inGame = Boolean(game?.players?.some((p) => p.id === hostPlayerId));
+    if (!inLobby && !inGame) setHostPlayerId(null);
+  }, [hostPlayerId, roomData, lobbyPlayers, game]);
+
+  const handleHostJoinAsPlayer = async () => {
+    if (!roomCode || game) return;
+    soundEngine.playClick();
+    const name = hostJoinName.trim() || 'Chủ phòng';
+    const id = `hostp_${Date.now().toString(36)}`;
+    const av = AVATARS[lobbyPlayers.length % AVATARS.length].id;
+    setHostJoinName('');
+    setRules((r) => ({ ...r, tabletopMode: false }));
+    hostSeatGraceRef.current = Date.now();
+    setHostPlayerId(id);
+    try {
+      await patchRoom({ [`remotePlayers.${id}`]: { id, name, avatar: av, isRemote: true, seatOrder: lobbyPlayers.length, joinedAt: Date.now() } });
+    } catch (e) { setHostPlayerId(null); }
+  };
+
+  const handleHostClaimSeat = async (seatId) => {
+    if (!roomCode || !seatId || game) return;
+    soundEngine.playClick();
+    setRules((r) => ({ ...r, tabletopMode: false }));
+    hostSeatGraceRef.current = Date.now();
+    setHostPlayerId(seatId);
+    try {
+      await patchRoom({ [`remotePlayers.${seatId}.isRemote`]: true });
+    } catch (e) { setHostPlayerId(null); }
+  };
+
+  // Lobby: give the seat back (seat created by the host is removed, a claimed offline seat is restored)
+  const handleHostLeaveSeat = async () => {
+    soundEngine.playClick();
+    const seat = lobbyPlayers.find((p) => p.id === hostPlayerId);
+    setHostPlayerId(null);
+    if (!seat) return;
+    try {
+      if (String(seat.id).startsWith('hostp_')) await patchRoom({ [`remotePlayers.${seat.id}`]: deleteField() });
+      else await patchRoom({ [`remotePlayers.${seat.id}.isRemote`]: false });
+    } catch (e) {}
+  };
+
+  // In game: stop playing, the host's player becomes an offline (shared-phone) player
+  const handleHostReleaseSeatInGame = async () => {
+    const id = hostPlayerId;
+    if (!id || !roomCode) return;
+    soundEngine.playClick();
+    setHostPlayerId(null);
+    setGmOpen(false);
+    const patch = { [`remotePlayers.${id}.isRemote`]: false };
+    try {
+      const snap = await getDoc(roomRef(roomCode));
+      const live = snap.data()?.game?.players;
+      if (live) patch['game.players'] = live.map((p) => (p.id === id ? { ...p, isRemote: false } : p));
+    } catch (e) {}
+    await patchRoom(patch);
+  };
+
+  const openGmPanel = () => {
+    const offlineCount = (game?.players || []).filter((p) => !p.isRemote).length;
+    if (isHostPlaying) {
+      setGmTab(offlineCount > 0 ? 'offline' : 'tools');
+      setGmUnlocked(false);
+      setGmOpen(true);
+      return;
+    }
+    if (rules.tabletopMode) {
+      setConfirmModal({ title: 'Tắt chế độ Giữa bàn?', message: 'Mở Bảng Quản Trò sẽ hiển thị vai trò bí mật.', onConfirm: () => { setRules((r) => ({ ...r, tabletopMode: false })); setConfirmModal(null); setGmTab('players'); setGmOpen(true); setGmUnlocked(false); } });
+    } else { setGmTab('players'); setGmOpen(true); setGmUnlocked(false); }
+  };
+
+  const handleCancelGame = () => {
+    setGmOpen(false);
+    setConfirmModal({
+      title: 'Hủy ván & về Sảnh Chờ?',
+      message: 'Toàn bộ tiến trình ván hiện tại sẽ bị xóa và không thể hoàn tác.',
+      onConfirm: () => {
+        setConfirmModal(null);
+        setRunoffIds(null);
+        setHostManualVotes({});
+        setHistory([]);
+        lockRef.current = '';
+        patchRoom({ status: 'lobby', game: null, roleAck: {}, roleClaims: {}, remoteActions: {}, hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {}, runoffIds: null, reclaimRequests: {} });
+      },
+    });
   };
 
   const totalRolesSelected = useMemo(() => Object.values(roleCounts).reduce((s, n) => s + n, 0), [roleCounts]);
@@ -1503,20 +1677,20 @@ export default function App() {
   // CHAT SYSTEM (4 CHANNELS)
   // ==========================================================================
 
-  const canUseChat = Boolean(roomCode) && (isHostView || Boolean(activeLobbyPlayer || activePlayer));
+  const canUseChat = Boolean(roomCode) && (isPureHostView || Boolean(activeLobbyPlayer || activePlayer));
 
   const availableChannels = useMemo(() => {
     if (!canUseChat) return [];
     const list = [{ id: 'village', label: '💬 Chat Làng' }];
-    if (isHostView && !rules.tabletopMode && game && game.phase !== 'role_claim') {
+    if (isPureHostView && !rules.tabletopMode && game && game.phase !== 'role_claim') {
       list.push({ id: 'wolves', label: '🐺 Bầy Sói' }, { id: 'lovers', label: '💘 Cặp Đôi' }, { id: 'graveyard', label: '🪦 Nghĩa Địa' });
-    } else if (!isHostView && game && game.phase !== 'role_claim' && activePlayer && activePlayer.role) {
+    } else if (!isPureHostView && game && game.phase !== 'role_claim' && activePlayer && activePlayer.role) {
       if (activePlayer.alive && huntsWithWolves(activePlayer)) list.push({ id: 'wolves', label: '🐺 Bầy Sói' });
       if (game.lovers?.includes(activePlayer.id)) list.push({ id: 'lovers', label: '💘 Cặp Đôi' });
       if (!activePlayer.alive) list.push({ id: 'graveyard', label: '🪦 Nghĩa Địa' });
     }
     return list;
-  }, [canUseChat, isHostView, rules.tabletopMode, game, activePlayer]);
+  }, [canUseChat, isPureHostView, rules.tabletopMode, game, activePlayer]);
 
   useEffect(() => {
     if (availableChannels.length > 0 && !availableChannels.some((c) => c.id === activeChatChannel)) {
@@ -1524,7 +1698,7 @@ export default function App() {
     }
   }, [availableChannels, activeChatChannel]);
 
-  const chatSenderId = isHostView ? 'host_gm' : activePlayerId;
+  const chatSenderId = isPureHostView ? 'host_gm' : activePlayerId;
   const gameChats = useMemo(() => (game?.startedAt ? chats.filter((m) => (m.ts || 0) >= game.startedAt) : chats), [chats, game?.startedAt]);
   const unreadCount = useMemo(() => {
     const allowed = new Set(availableChannels.map((c) => c.id));
@@ -1532,11 +1706,11 @@ export default function App() {
   }, [gameChats, availableChannels, lastReadTs, chatSenderId]);
 
   const chatRestriction = useMemo(() => {
-    if (activeChatChannel !== 'village' || isHostView || !game || game.phase === 'game_over') return null;
+    if (activeChatChannel !== 'village' || isPureHostView || !game || game.phase === 'game_over') return null;
     if (activePlayer && !activePlayer.alive) return '🪦 Bạn đã chết — hãy chuyển sang kênh Nghĩa Địa.';
     if (game.phase === 'night') return '🌙 Ban đêm Chat Làng tạm khóa tới khi trời sáng.';
     return null;
-  }, [activeChatChannel, isHostView, game, activePlayer]);
+  }, [activeChatChannel, isPureHostView, game, activePlayer]);
 
   const handleSendChat = async (quickText = null) => {
     const text = (typeof quickText === 'string' ? quickText : chatInput).trim();
@@ -1547,9 +1721,9 @@ export default function App() {
       await addDoc(chatColRef(roomCode), {
         channel: activeChatChannel,
         senderId: chatSenderId || 'guest',
-        senderName: isHostView ? '👑 Quản trò' : activePlayer?.name || activeLobbyPlayer?.name || 'Người chơi',
-        senderAvatar: isHostView ? 'av9' : activePlayer?.avatar || activeLobbyPlayer?.avatar || AVATARS[0].id,
-        isHost: isHostView,
+        senderName: isPureHostView ? '👑 Quản trò' : activePlayer?.name || activeLobbyPlayer?.name || 'Người chơi',
+        senderAvatar: isPureHostView ? 'av9' : activePlayer?.avatar || activeLobbyPlayer?.avatar || AVATARS[0].id,
+        isHost: isPureHostView,
         text,
         ts: Date.now(),
       });
@@ -1698,7 +1872,7 @@ export default function App() {
 
   const lastSpokenKeyRef = useRef('');
   useEffect(() => {
-    if (!isHostView || !game) return;
+    if (!engineOn || !game) return;
     const spokenKey = `${game.phase}_${game.nightStepIndex}_${game.nightResting ? 'r' : 'a'}_${game.nightNumber}_${game.dayNumber}_${game.pendingHunters?.[0] || ''}_${game.accusedId || ''}`;
     if (lastSpokenKeyRef.current === spokenKey) return;
     lastSpokenKeyRef.current = spokenKey;
@@ -1706,7 +1880,7 @@ export default function App() {
     if (sc && voiceEnabled) speakVietnamese(sc, true);
     if (game.phase === 'day_defense') soundEngine.playHeartbeat();
     if (game.phase === 'day_verdict') soundEngine.playGavel();
-  }, [isHostView, game?.phase, game?.nightStepIndex, game?.nightResting, game?.nightNumber, game?.dayNumber, voiceEnabled, getScript]);
+  }, [engineOn, game?.phase, game?.nightStepIndex, game?.nightResting, game?.nightNumber, game?.dayNumber, voiceEnabled, getScript]);
 
   const resolveNight = useCallback((g) => {
     const wp = g.players.map((p) => ({ ...p }));
@@ -1951,7 +2125,7 @@ export default function App() {
   }, [game, roomData?.roleClaims, commitGame, startNight]);
 
   useEffect(() => {
-    if (!isHostView || !game || game.phase !== 'role_claim') {
+    if (!engineOn || !game || game.phase !== 'role_claim') {
       mismatchSpokenRef.current = false;
       return;
     }
@@ -1963,7 +2137,7 @@ export default function App() {
     } else {
       mismatchSpokenRef.current = false;
     }
-  }, [isHostView, game?.phase, claimValidation.allClaimed, claimValidation.isValid, voiceEnabled]);
+  }, [engineOn, game?.phase, claimValidation.allClaimed, claimValidation.isValid, voiceEnabled]);
 
   // ==========================================================================
   // AUTO-GM TIMER & EARLY ADVANCE
@@ -1974,7 +2148,7 @@ export default function App() {
     : 'none';
 
   useEffect(() => {
-    if (!isHostView || !game) return;
+    if (!engineOn || !game) return;
     lockRef.current = '';
     let d = 0;
     if (nightResting) d = game.rules.nightRestSeconds ?? 5;
@@ -1994,13 +2168,13 @@ export default function App() {
     setAutoTotal(Math.max(1, d));
     setAutoCountdown(d);
     setAutoKey(stepKey);
-  }, [isHostView, stepKey]);
+  }, [engineOn, stepKey]);
 
   useEffect(() => {
-    if (!isHostView || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || game.phase === 'role_claim' || autoCountdown <= 0) return;
+    if (!engineOn || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || game.phase === 'role_claim' || autoCountdown <= 0) return;
     const t = setInterval(() => setAutoCountdown((c) => Math.max(0, c - 1)), 1000);
     return () => clearInterval(t);
-  }, [isHostView, game?.phase, game?.rules?.autoMode, autoPaused, autoCountdown]);
+  }, [engineOn, game?.phase, game?.rules?.autoMode, autoPaused, autoCountdown]);
 
   const skipStepNow = useCallback(() => {
     if (!game) return;
@@ -2030,14 +2204,14 @@ export default function App() {
 
   // Timeout auto-advance (never auto-timeout role_claim)
   useEffect(() => {
-    if (!isHostView || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || game.phase === 'role_claim' || autoCountdown > 0 || autoKey !== stepKey) return;
+    if (!engineOn || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || game.phase === 'role_claim' || autoCountdown > 0 || autoKey !== stepKey) return;
     if (lockRef.current === stepKey) return;
     skipStepNow();
-  }, [isHostView, game, autoPaused, autoCountdown, autoKey, stepKey, skipStepNow]);
+  }, [engineOn, game, autoPaused, autoCountdown, autoKey, stepKey, skipStepNow]);
 
   // Early auto-advance when all required players submitted
   useEffect(() => {
-    if (!isHostView || !game || !game.rules.autoMode || autoPaused || nightResting || lockRef.current === stepKey) return;
+    if (!engineOn || !game || !game.rules.autoMode || autoPaused || nightResting || lockRef.current === stepKey) return;
     let fn = null;
     let delayMs = 1300;
     if (game.phase === 'role_claim') {
@@ -2086,7 +2260,7 @@ export default function App() {
       }, delayMs);
       return () => clearTimeout(t);
     }
-  }, [isHostView, game, autoPaused, nightResting, stepKey, currentNightStep, isDeadRoleStep, claimValidation.allClaimed, claimValidation.isValid, finalizePhysicalRoles, roomData?.roleAck, roomData?.remoteActions, roomData?.hunterAction, roomData?.discussionReady, roomData?.verdictVotes, mergedVotes, commitGame, startNight, advanceNight, buildPatchFromRemote, executeHunterShoot, startVoting, evaluateVotes, evaluateVerdict]);
+  }, [engineOn, game, autoPaused, nightResting, stepKey, currentNightStep, isDeadRoleStep, claimValidation.allClaimed, claimValidation.isValid, finalizePhysicalRoles, roomData?.roleAck, roomData?.remoteActions, roomData?.hunterAction, roomData?.discussionReady, roomData?.verdictVotes, mergedVotes, commitGame, startNight, advanceNight, buildPatchFromRemote, executeHunterShoot, startVoting, evaluateVotes, evaluateVerdict]);
 
   // Reset player local picks on step change
   useEffect(() => {
@@ -2798,16 +2972,14 @@ export default function App() {
             {isHostView && (
               <>
                 <button onClick={() => setVoiceEnabled((v) => !v)} className={`p-2 rounded-lg border ${voiceEnabled ? 'bg-purple-900/50 border-purple-500/40 text-amber-300' : 'bg-slate-900/60 border-slate-700 text-slate-500'}`} title="Giọng đọc tiếng Việt">{voiceEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}</button>
-                <button onClick={() => setRules((r) => ({ ...r, tabletopMode: !r.tabletopMode }))} className={`px-2.5 py-2 rounded-lg border text-xs font-bold flex items-center gap-1 ${rules.tabletopMode ? 'bg-emerald-700 border-emerald-400 text-white' : 'bg-slate-900/60 border-slate-700 text-slate-300'}`} title="Chế độ Giữa bàn chống lộ bài">
-                  <Monitor className="w-4 h-4" /><span className="hidden sm:inline">{rules.tabletopMode ? 'Giữa bàn: BẬT' : 'Giữa bàn'}</span>
-                </button>
+                {!isHostPlaying && (
+                  <button onClick={() => setRules((r) => ({ ...r, tabletopMode: !r.tabletopMode }))} className={`px-2.5 py-2 rounded-lg border text-xs font-bold flex items-center gap-1 ${rules.tabletopMode ? 'bg-emerald-700 border-emerald-400 text-white' : 'bg-slate-900/60 border-slate-700 text-slate-300'}`} title="Chế độ Giữa bàn chống lộ bài">
+                    <Monitor className="w-4 h-4" /><span className="hidden sm:inline">{rules.tabletopMode ? 'Giữa bàn: BẬT' : 'Giữa bàn'}</span>
+                  </button>
+                )}
                 {game && (
                   <button
-                    onClick={() => {
-                      if (rules.tabletopMode) {
-                        setConfirmModal({ title: 'Tắt chế độ Giữa bàn?', message: 'Mở Bảng Quản Trò sẽ hiển thị vai trò bí mật.', onConfirm: () => { setRules((r) => ({ ...r, tabletopMode: false })); setConfirmModal(null); setGmOpen(true); setGmUnlocked(false); } });
-                      } else { setGmOpen(true); setGmUnlocked(false); }
-                    }}
+                    onClick={openGmPanel}
                     className="px-2.5 py-2 rounded-lg bg-red-900/80 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center gap-1"
                   >
                     <ShieldAlert className="w-4 h-4 text-amber-400" /><span className="hidden sm:inline">Quản Trò</span>
@@ -2892,7 +3064,22 @@ export default function App() {
         {simPlayerId && (
           <div className="mb-4 p-3 rounded-2xl bg-amber-500/20 border border-amber-400/60 flex items-center justify-between gap-2">
             <span className="text-xs text-amber-200 font-bold">📱 Đang xem màn hình của: <strong>{(game?.players || lobbyPlayers).find((p) => p.id === simPlayerId)?.name}</strong></span>
-            <button onClick={() => setSimPlayerId(null)} className="px-3 py-1.5 rounded-xl bg-slate-950 text-amber-300 text-xs font-black">← Về Quản trò</button>
+            <button onClick={() => setSimPlayerId(null)} className="px-3 py-1.5 rounded-xl bg-slate-950 text-amber-300 text-xs font-black">{hostPlayerId ? '← Về máy của tôi' : '← Về Quản trò'}</button>
+          </div>
+        )}
+
+        {/* HOST-AS-PLAYER BAR */}
+        {isHostPlaying && game && game.phase !== 'game_over' && (
+          <div className="mb-4 p-3 rounded-2xl bg-gradient-to-r from-emerald-950/70 via-teal-950/50 to-purple-950/60 border border-emerald-400/50 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-emerald-200 min-w-0 flex-1">
+              🎮 Bạn vừa làm Quản trò vừa chơi{activePlayer ? <> (<span className="text-amber-300">{activePlayer.name}</span>)</> : null}. Loa Quản trò vẫn tự động chạy ngầm trên máy này.
+            </p>
+            <button onClick={openGmPanel} className="px-3 py-2 rounded-xl bg-red-900/80 border border-amber-500/50 text-amber-200 text-xs font-black flex items-center gap-1.5 shrink-0">
+              <ShieldAlert className="w-4 h-4 text-amber-400" /> Bảng Quản Trò
+              {game.players.filter((p) => !p.isRemote).length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-500 text-slate-950 text-[10px]">{game.players.filter((p) => !p.isRemote).length} máy chung</span>
+              )}
+            </button>
           </div>
         )}
 
@@ -2945,7 +3132,7 @@ export default function App() {
         )}
 
         {/* PLAYER VIEW OR SIMULATOR */}
-        {(clientMode === 'player' || simPlayerId) && renderPlayerScreen()}
+        {(clientMode === 'player' || simPlayerId || (isHostPlaying && game && game.phase !== 'game_over')) && renderPlayerScreen()}
 
         {/* HOST LOBBY */}
         {isHostView && !game && (
@@ -2957,6 +3144,8 @@ export default function App() {
             onAddOffline={handleAddOffline} onLoadSample8={handleLoadSample8}
             onCycleAvatar={handleCycleAvatar} onRenamePlayer={handleRenamePlayer}
             onMoveSeat={handleMoveSeat} onPreviewPhone={setSimPlayerId} onRemovePlayer={handleRemovePlayer}
+            hostPlayerId={hostPlayerId} hostJoinName={hostJoinName} setHostJoinName={setHostJoinName}
+            onHostJoinAsPlayer={handleHostJoinAsPlayer} onHostClaimSeat={handleHostClaimSeat} onHostLeaveSeat={handleHostLeaveSeat}
             roleCounts={roleCounts} totalRolesSelected={totalRolesSelected}
             onApplyPreset={handleApplyPreset} onAutoSuggest={() => setRoleCounts(suggestRolesForCount(lobbyPlayers.length))}
             onRoleChange={handleRoleChange} rules={rules} setRules={setRules}
@@ -2964,8 +3153,8 @@ export default function App() {
           />
         )}
 
-        {/* HOST ACTIVE GAME */}
-        {isHostView && game && game.phase !== 'game_over' && (
+        {/* HOST ACTIVE GAME (PURE HOST ONLY) */}
+        {isPureHostView && game && game.phase !== 'game_over' && (
           <div className="space-y-5">
             {game.phase !== 'role_reveal' && game.phase !== 'role_claim' && (
               <CampfireCircle
@@ -3262,7 +3451,7 @@ export default function App() {
                 {game.logs.map((l, i) => <div key={i} className="p-3 rounded-xl bg-slate-950/70 border border-purple-500/20 text-xs text-slate-200"><strong className="text-amber-400 mr-2">[{l.type === 'night' ? `Đêm ${l.round}` : `Ngày ${l.round}`}]</strong>{l.text}</div>)}
               </div>
             )}
-            <button onClick={() => patchRoom({ status: 'lobby', game: null, roleAck: {}, roleClaims: {}, remoteActions: {}, hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {}, reclaimRequests: {} })} className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black text-base">
+            <button onClick={() => patchRoom({ status: 'lobby', game: null, roleAck: {}, roleClaims: {}, remoteActions: {}, hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {}, runoffIds: null, reclaimRequests: {} })} className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-black text-base">
               🔄 CHƠI VÁN MỚI (GIỮ PHÒNG #{roomCode})
             </button>
           </div>
@@ -3304,61 +3493,157 @@ export default function App() {
         </div>
       )}
 
-      {gmOpen && game && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="w-full max-w-2xl max-h-[90vh] rounded-3xl bg-[#110c1c] border border-amber-500/40 flex flex-col overflow-hidden">
-            <div className="px-5 py-4 bg-purple-950/60 border-b border-purple-500/30 flex justify-between items-center">
-              <h3 className="font-black text-amber-200 text-base flex items-center gap-2"><ShieldAlert className="w-5 h-5 text-amber-400" /> BẢNG BÍ MẬT QUẢN TRÒ</h3>
-              <button onClick={() => setGmOpen(false)} className="p-1.5 rounded-lg bg-slate-900 text-slate-300"><X className="w-5 h-5" /></button>
-            </div>
-            {!gmUnlocked ? (
-              <div className="p-8 text-center space-y-4">
-                <Lock className="w-12 h-12 text-amber-400 mx-auto" />
-                <p className="text-sm text-slate-300">Chỉ dành cho Quản trò — chứa toàn bộ vai trò & trạng thái bí mật.</p>
-                <button onClick={() => setGmUnlocked(true)} className="px-6 py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm inline-flex items-center gap-2"><Unlock className="w-4 h-4" /> Mở khóa</button>
+      {gmOpen && game && (() => {
+        const offlineAll = game.players.filter((p) => !p.isRemote);
+        const gmTabs = [
+          ...(isHostPlaying ? [{ id: 'offline', label: `Máy chung (${offlineAll.length})` }] : []),
+          { id: 'players', label: 'Vai trò & Kỹ năng' },
+          { id: 'logs', label: `Lịch sử (${game.logs.length})` },
+          { id: 'tools', label: 'Hoàn tác & Công cụ' },
+        ];
+        const tab = !isHostPlaying && gmTab === 'offline' ? 'players' : gmTab;
+        const safeTab = isHostPlaying && (tab === 'offline' || tab === 'tools');
+        const locked = !gmUnlocked && !safeTab;
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+            <div className="w-full max-w-2xl max-h-[90vh] rounded-3xl bg-[#110c1c] border border-amber-500/40 flex flex-col overflow-hidden">
+              <div className="px-5 py-4 bg-purple-950/60 border-b border-purple-500/30 flex justify-between items-center">
+                <h3 className="font-black text-amber-200 text-base flex items-center gap-2"><ShieldAlert className="w-5 h-5 text-amber-400" /> BẢNG QUẢN TRÒ</h3>
+                <button onClick={() => setGmOpen(false)} className="p-1.5 rounded-lg bg-slate-900 text-slate-300"><X className="w-5 h-5" /></button>
               </div>
-            ) : (
-              <>
-                <div className="flex border-b border-purple-500/20 px-4 pt-2 gap-2">
-                  {[{ id: 'players', label: 'Vai trò & Kỹ năng' }, { id: 'logs', label: `Lịch sử (${game.logs.length})` }, { id: 'tools', label: 'Hoàn tác & Công cụ' }].map((t) => (
-                    <button key={t.id} onClick={() => setGmTab(t.id)} className={`px-3 py-2 text-xs font-bold border-b-2 ${gmTab === t.id ? 'border-amber-400 text-amber-300' : 'border-transparent text-slate-400'}`}>{t.label}</button>
-                  ))}
-                </div>
-                <div className="p-4 overflow-y-auto space-y-2.5 flex-1">
-                  {gmTab === 'players' && (
-                    <>
-                      <div className="p-2.5 rounded-xl bg-purple-950/50 border border-purple-500/30 text-xs text-purple-200 flex flex-wrap gap-3">
-                        <span>🧪 Bình cứu: <strong>{game.witchHealUsed ? 'Đã dùng' : 'Còn'}</strong></span>
-                        <span>☠️ Bình độc: <strong>{game.witchPoisonUsed ? 'Đã dùng' : 'Còn'}</strong></span>
-                        <span>🛡️ Đêm qua bảo vệ: <strong>{game.players.find((p) => p.id === game.lastProtectedId)?.name || 'Không'}</strong></span>
-                      </div>
-                      {game.players.map((p) => (
-                        <div key={p.id} className={`p-3 rounded-xl border flex items-center justify-between ${p.alive ? 'bg-slate-950/70 border-purple-500/25' : 'bg-slate-950/40 border-slate-800 opacity-60'}`}>
-                          <div>
-                            <p className="font-bold text-sm text-white">{ROLES[p.role]?.icon || '🃏'} {p.name} {game.lovers.includes(p.id) ? '💘' : ''} {p.doused ? '🛢️' : ''} {p.infected ? '🩸' : ''}</p>
-                            <p className={`text-xs ${ROLES[p.role]?.color || 'text-slate-400'}`}>{ROLES[p.role]?.name || 'Chưa khóa vai'}</p>
-                          </div>
-                          <button onClick={() => { setGmOpen(false); setSimPlayerId(p.id); }} className="px-2.5 py-1.5 rounded-lg bg-purple-900/70 text-purple-200 text-xs font-bold flex items-center gap-1"><Smartphone className="w-3.5 h-3.5" /> Xem máy</button>
+              <div className="flex border-b border-purple-500/20 px-4 pt-2 gap-2 overflow-x-auto">
+                {gmTabs.map((t) => (
+                  <button key={t.id} onClick={() => setGmTab(t.id)} className={`px-3 py-2 text-xs font-bold border-b-2 whitespace-nowrap ${tab === t.id ? 'border-amber-400 text-amber-300' : 'border-transparent text-slate-400'}`}>{t.label}</button>
+                ))}
+              </div>
+              <div className="p-4 overflow-y-auto space-y-2.5 flex-1">
+                {locked ? (
+                  <div className="p-8 text-center space-y-4">
+                    <Lock className="w-12 h-12 text-amber-400 mx-auto" />
+                    <p className="text-sm text-slate-300">
+                      {isHostPlaying
+                        ? 'Bạn đang tham gia chơi ván này! Mở khóa sẽ làm lộ toàn bộ vai trò bí mật của mọi người.'
+                        : 'Chỉ dành cho Quản trò — chứa toàn bộ vai trò & trạng thái bí mật.'}
+                    </p>
+                    <button onClick={() => setGmUnlocked(true)} className="px-6 py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm inline-flex items-center gap-2"><Unlock className="w-4 h-4" /> Mở khóa</button>
+                  </div>
+                ) : (
+                  <>
+                    {tab === 'offline' && isHostPlaying && (() => {
+                      const claims = roomData?.roleClaims || {};
+                      const ack = roomData?.roleAck || {};
+                      const vm = roomData?.verdictVotes || {};
+                      const voteCandidates = runoffIds ? game.players.filter((p) => p.alive && runoffIds.includes(p.id)) : game.players.filter((p) => p.alive);
+                      const hunter = game.phase === 'hunter_shoot' ? game.players.find((p) => p.id === game.pendingHunters[0]) : null;
+                      const statusOf = (p) => {
+                        if (game.phase === 'role_claim') return claims[p.id] ? '✓ Đã khai báo' : '⏳ Chưa khai báo';
+                        if (game.phase === 'role_reveal') return ack[p.id] ? '✓ Đã xem vai' : '⏳ Chưa xem vai';
+                        return p.alive ? 'Đang sống' : 'Đã chết';
+                      };
+                      if (offlineAll.length === 0) {
+                        return <p className="p-4 rounded-xl bg-slate-950/70 border border-purple-500/25 text-xs text-slate-300 text-center">Tất cả người chơi đều dùng điện thoại riêng — không có ai dùng chung máy này.</p>;
+                      }
+                      const offVoters = offlineAll.filter((p) => p.alive);
+                      const offJurors = offlineAll.filter((p) => p.alive && p.id !== game.accusedId);
+                      return (
+                        <div className="space-y-3">
+                          <p className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/30 text-[11px] text-amber-200 leading-relaxed">
+                            📱 Đưa máy cho người chơi dùng chung, bấm &quot;Mở máy&quot;. Họ thao tác xong thì bấm &quot;← Về máy của tôi&quot; trước khi trả máy lại cho bạn, để không lộ vai của họ.
+                          </p>
+                          {hunter && !hunter.isRemote && (
+                            <button onClick={() => { setGmOpen(false); setSimPlayerId(hunter.id); }} className="w-full py-3 rounded-xl bg-red-600 text-white text-xs font-black">🔫 Mở bảng bắn cho {hunter.name}</button>
+                          )}
+                          {offlineAll.map((p) => (
+                            <div key={p.id} className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${p.alive ? 'bg-slate-950/70 border-purple-500/25' : 'bg-slate-950/40 border-slate-800 opacity-60'}`}>
+                              <div className="min-w-0">
+                                <p className="font-bold text-sm text-white truncate">{getAvatarMeta(p.avatar).icon} {p.name}</p>
+                                <p className="text-[11px] text-slate-400">{statusOf(p)}</p>
+                              </div>
+                              <button onClick={() => { setGmOpen(false); setSimPlayerId(p.id); }} className="px-3 py-1.5 rounded-lg bg-purple-900/70 text-purple-200 text-xs font-bold flex items-center gap-1 shrink-0"><Smartphone className="w-3.5 h-3.5" /> Mở máy</button>
+                            </div>
+                          ))}
+                          {game.phase === 'day_vote' && offVoters.length > 0 && (
+                            <div className="pt-3 border-t border-purple-500/25 space-y-2">
+                              <p className="text-xs font-black text-amber-300">📝 Nhập phiếu hộ người chơi dùng chung máy</p>
+                              {offVoters.map((p) => (
+                                <div key={p.id} className="p-2 rounded-xl bg-slate-950/75 border border-purple-500/25 flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold text-white truncate">{getAvatarMeta(p.avatar).icon} {p.name}</span>
+                                  <select
+                                    value={roomData?.votes?.[p.id] || ''}
+                                    onChange={(e) => patchRoom({ [`votes.${p.id}`]: e.target.value ? e.target.value : deleteField() })}
+                                    className="bg-slate-900 border border-purple-500/40 rounded-lg px-2 py-1 text-xs text-amber-200 focus:outline-none"
+                                  >
+                                    <option value="">-- Chưa chọn --</option>
+                                    {voteCandidates.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                    <option value="skip">Phiếu trắng</option>
+                                  </select>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {game.phase === 'day_verdict' && offJurors.length > 0 && (
+                            <div className="pt-3 border-t border-amber-500/25 space-y-2">
+                              <p className="text-xs font-black text-amber-300">📝 Phán quyết hộ người chơi dùng chung máy</p>
+                              {offJurors.map((p) => {
+                                const curV = vm[p.id];
+                                return (
+                                  <div key={p.id} className="p-2 rounded-xl bg-slate-950/75 border border-purple-500/25 flex items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-white truncate">{getAvatarMeta(p.avatar).icon} {p.name}</span>
+                                    <div className="flex gap-1.5 shrink-0">
+                                      <button type="button" onClick={() => patchRoom({ [`verdictVotes.${p.id}`]: 'guilty' })} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${curV === 'guilty' ? 'bg-red-600 border-amber-300 text-white' : 'bg-red-950/60 border-red-500/40 text-red-200'}`}>⚖️ Treo cổ</button>
+                                      <button type="button" onClick={() => patchRoom({ [`verdictVotes.${p.id}`]: 'innocent' })} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${curV === 'innocent' ? 'bg-emerald-600 border-amber-300 text-white' : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'}`}>🕊️ Tha thứ</button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    </>
-                  )}
-                  {gmTab === 'logs' && [...game.logs].reverse().map((l, i) => (
-                    <div key={i} className="p-3 rounded-xl bg-slate-950/70 border border-purple-500/20 text-xs text-slate-200"><strong className="text-amber-400 mr-2">[{l.type === 'night' ? `Đêm ${l.round}` : `Ngày ${l.round}`}]</strong>{l.text}</div>
-                  ))}
-                  {gmTab === 'tools' && (
-                    <div className="space-y-3">
-                      <button disabled={!history.length} onClick={handleUndo} className="w-full p-3.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-sm disabled:opacity-40 flex items-center justify-center gap-2"><Undo2 className="w-4 h-4" /> Hoàn tác bước trước ({history.length})</button>
-                      <button onClick={() => { setGmOpen(false); skipStepNow(); }} className="w-full p-3.5 rounded-xl bg-purple-900/60 border border-purple-400/40 text-purple-200 font-bold text-sm flex items-center justify-center gap-2"><SkipForward className="w-4 h-4" /> Bỏ qua bước hiện tại</button>
-                      <button onClick={() => { setGmOpen(false); patchRoom({ status: 'lobby', game: null, roleClaims: {}, reclaimRequests: {} }); }} className="w-full p-3.5 rounded-xl bg-red-950/70 border border-red-500/50 text-red-300 font-bold text-sm flex items-center justify-center gap-2"><RotateCcw className="w-4 h-4" /> Hủy ván & Về Sảnh Chờ</button>
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
+                      );
+                    })()}
+                    {tab === 'players' && (
+                      <>
+                        <div className="p-2.5 rounded-xl bg-purple-950/50 border border-purple-500/30 text-xs text-purple-200 flex flex-wrap gap-3">
+                          <span>🧪 Bình cứu: <strong>{game.witchHealUsed ? 'Đã dùng' : 'Còn'}</strong></span>
+                          <span>☠️ Bình độc: <strong>{game.witchPoisonUsed ? 'Đã dùng' : 'Còn'}</strong></span>
+                          <span>🛡️ Đêm qua bảo vệ: <strong>{game.players.find((p) => p.id === game.lastProtectedId)?.name || 'Không'}</strong></span>
+                        </div>
+                        {game.players.map((p) => (
+                          <div key={p.id} className={`p-3 rounded-xl border flex items-center justify-between ${p.alive ? 'bg-slate-950/70 border-purple-500/25' : 'bg-slate-950/40 border-slate-800 opacity-60'}`}>
+                            <div>
+                              <p className="font-bold text-sm text-white">{ROLES[p.role]?.icon || '🃏'} {p.name} {game.lovers.includes(p.id) ? '💘' : ''} {p.doused ? '🛢️' : ''} {p.infected ? '🩸' : ''}</p>
+                              <p className={`text-xs ${ROLES[p.role]?.color || 'text-slate-400'}`}>{ROLES[p.role]?.name || 'Chưa khóa vai'}</p>
+                            </div>
+                            <button onClick={() => { setGmOpen(false); setSimPlayerId(p.id); }} className="px-2.5 py-1.5 rounded-lg bg-purple-900/70 text-purple-200 text-xs font-bold flex items-center gap-1"><Smartphone className="w-3.5 h-3.5" /> Xem máy</button>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                    {tab === 'logs' && [...game.logs].reverse().map((l, i) => (
+                      <div key={i} className="p-3 rounded-xl bg-slate-950/70 border border-purple-500/20 text-xs text-slate-200"><strong className="text-amber-400 mr-2">[{l.type === 'night' ? `Đêm ${l.round}` : `Ngày ${l.round}`}]</strong>{l.text}</div>
+                    ))}
+                    {tab === 'tools' && (
+                      <div className="space-y-3">
+                        <button disabled={!history.length} onClick={handleUndo} className="w-full p-3.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-sm disabled:opacity-40 flex items-center justify-center gap-2"><Undo2 className="w-4 h-4" /> Hoàn tác bước trước ({history.length})</button>
+                        <button onClick={() => { setGmOpen(false); skipStepNow(); }} className="w-full p-3.5 rounded-xl bg-purple-900/60 border border-purple-400/40 text-purple-200 font-bold text-sm flex items-center justify-center gap-2"><SkipForward className="w-4 h-4" /> Bỏ qua bước hiện tại</button>
+                        {isHostPlaying && (
+                          <button
+                            onClick={() => setConfirmModal({ title: 'Tạm rời ghế người chơi?', message: 'Nhân vật của bạn sẽ chuyển thành người chơi dùng chung máy (offline). Bạn quay về chỉ làm Quản trò và sẽ không thể tự ngồi lại ghế trong ván này.', onConfirm: () => { setConfirmModal(null); handleHostReleaseSeatInGame(); } })}
+                            className="w-full p-3.5 rounded-xl bg-slate-900/80 border border-slate-600 text-slate-200 font-bold text-sm flex items-center justify-center gap-2"
+                          >
+                            <LogOut className="w-4 h-4" /> Tạm rời ghế (chỉ làm Quản trò)
+                          </button>
+                        )}
+                        <button onClick={handleCancelGame} className="w-full p-3.5 rounded-xl bg-red-950/70 border border-red-500/50 text-red-300 font-bold text-sm flex items-center justify-center gap-2"><RotateCcw className="w-4 h-4" /> Hủy ván & Về Sảnh Chờ</button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {confirmModal && (
         <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
