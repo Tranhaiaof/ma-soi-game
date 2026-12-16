@@ -38,7 +38,7 @@ function LobbyView({
                   🎮 Đang bật: Chủ phòng kiêm Người chơi ({hostSeat.name})
                 </p>
                 <p className="text-[11px] text-slate-300 leading-relaxed mt-0.5">
-                  Khi vào ván, máy bạn vừa hiện bài &amp; thao tác như người chơi, vừa chạy ngầm Loa Quản Trò tự động — chống lộ bài 100%.
+                  Khi vào ván, máy bạn vừa hiện bài &amp; thao tác như người chơi, vừa chạy ngầm Loa Quản Trò tự động — hạn chế lộ bài vô ý.
                 </p>
               </div>
             </div>
@@ -61,7 +61,7 @@ function LobbyView({
                 type="text"
                 value={hostJoinName}
                 onChange={(e) => setHostJoinName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && onHostJoinAsPlayer()}
+                onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onHostJoinAsPlayer()}
                 placeholder="Tên của bạn..."
                 className="w-36 sm:w-40 bg-slate-950/90 border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-300"
               />
@@ -81,7 +81,7 @@ function LobbyView({
             type="text"
             value={offlineName}
             onChange={(e) => setOfflineName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onAddOffline()}
+            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && onAddOffline()}
             placeholder="Thêm tên người chơi (dùng chung máy Quản trò)..."
             className="flex-1 bg-slate-950/80 border border-purple-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
           />
@@ -115,7 +115,7 @@ function LobbyView({
                     key={`${lp.id}_${lp.name}`}
                     defaultValue={lp.name}
                     onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== lp.name) onRenamePlayer(lp.id, v); }}
-                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.blur()}
                     className="bg-transparent text-xs font-bold text-white w-full min-w-0 focus:outline-none focus:text-amber-200"
                   />
                   {isHostSeat ? (
@@ -128,7 +128,7 @@ function LobbyView({
                   )}
                 </div>
                 <div className="flex items-center gap-0.5 shrink-0">
-                  {!hostPlayerId && (
+                  {!hostPlayerId && !lp.isRemote && (
                     <button
                       type="button"
                       onClick={() => onHostClaimSeat(lp.id)}
@@ -182,6 +182,16 @@ function LobbyView({
       try { localStorage.setItem(SESSION_KEY, JSON.stringify(sess)); } catch (e) {}
     }
   }, [clientMode, roomCode, hostPlayerId]);
+
+  // Drop a stale host seat (e.g. restored from localStorage but the seat no longer exists)
+  const hostSeatGraceRef = useRef(0);
+  useEffect(() => {
+    if (!hostPlayerId || !roomData) return;
+    if (Date.now() - hostSeatGraceRef.current < 5000) return; // just claimed: wait for snapshot
+    const inLobby = lobbyPlayers.some((p) => p.id === hostPlayerId);
+    const inGame = Boolean(game?.players?.some((p) => p.id === hostPlayerId));
+    if (!inLobby && !inGame) setHostPlayerId(null);
+  }, [hostPlayerId, roomData, lobbyPlayers, game]);
 // ... existing code ...
     setRoomCode(code);
     setHostPlayerId(null);
@@ -199,22 +209,41 @@ function LobbyView({
     const id = `hostp_${Date.now().toString(36)}`;
     const av = AVATARS[lobbyPlayers.length % AVATARS.length].id;
     setHostJoinName('');
+    hostSeatGraceRef.current = Date.now();
     setHostPlayerId(id);
-    await patchRoom({
-      [`remotePlayers.${id}`]: { id, name, avatar: av, isRemote: true, seatOrder: lobbyPlayers.length, joinedAt: Date.now() },
-    });
+    try {
+      await patchRoom({
+        [`remotePlayers.${id}`]: { id, name, avatar: av, isRemote: true, seatOrder: lobbyPlayers.length, joinedAt: Date.now() },
+      });
+    } catch (e) {
+      setHostPlayerId(null);
+    }
   };
 
   const handleHostClaimSeat = async (seatId) => {
     if (!roomCode || !seatId) return;
     soundEngine.playClick();
+    hostSeatGraceRef.current = Date.now();
     setHostPlayerId(seatId);
-    await patchRoom({ [`remotePlayers.${seatId}.isRemote`]: true });
+    try {
+      await patchRoom({ [`remotePlayers.${seatId}.isRemote`]: true });
+    } catch (e) {
+      setHostPlayerId(null);
+    }
   };
 
-  const handleHostLeaveSeat = () => {
+  const handleHostLeaveSeat = async () => {
     soundEngine.playClick();
+    const seat = lobbyPlayers.find((p) => p.id === hostPlayerId);
     setHostPlayerId(null);
+    if (!seat) return;
+    try {
+      if (String(seat.id).startsWith('hostp_')) {
+        await patchRoom({ [`remotePlayers.${seat.id}`]: deleteField() }); // seat created by host -> remove
+      } else {
+        await patchRoom({ [`remotePlayers.${seat.id}.isRemote`]: false }); // offline seat -> give it back
+      }
+    } catch (e) {}
   };
 // ... existing code ...
     setRoomCode('');
@@ -288,11 +317,17 @@ function LobbyView({
         text,
         ts: Date.now(),
       });
-    } catch (e) {}
+    } catch (e) {
+      if (typeof quickText !== 'string') setChatInput(text);
+    }
   };
 // ... existing code ...
+  const lastSpokenKeyRef = useRef('');
   useEffect(() => {
     if (!isHostEngine || !game) return;
+    const spokenKey = `${game.phase}_${game.nightStepIndex}_${game.nightResting}_${game.nightNumber}_${game.dayNumber}`;
+    if (lastSpokenKeyRef.current === spokenKey) return;
+    lastSpokenKeyRef.current = spokenKey;
     const sc = getScript(game);
     if (sc && voiceEnabled) speakVietnamese(sc, true);
     if (game.phase === 'day_defense') soundEngine.playHeartbeat();
@@ -355,6 +390,7 @@ function LobbyView({
   useEffect(() => {
     if (!isHostEngine || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || game.phase === 'role_claim' || autoCountdown > 0 || autoKey !== stepKey) return;
     if (lockRef.current === stepKey) return;
+    lockRef.current = stepKey;
     skipStepNow();
   }, [isHostEngine, game, autoPaused, autoCountdown, autoKey, stepKey, skipStepNow]);
 
@@ -389,7 +425,7 @@ function LobbyView({
         )}
 // ... existing code ...
         {/* DAY VOTE */}
-        {game.phase === 'day_vote' && (activePlayer.alive || isHostPlaying) && (() => {
+        {game.phase === 'day_vote' && activePlayer && (activePlayer.alive || isHostPlaying) && (() => {
           const myVote = roomData?.votes?.[activePlayer.id];
           const voteCandidates = roomData?.runoffIds ? living.filter((t) => roomData.runoffIds.includes(t.id)) : living;
           const offlineVoters = isHostPlaying ? game.players.filter((p) => !p.isRemote && p.alive) : [];
@@ -437,7 +473,7 @@ function LobbyView({
           );
         })()}
 // ... existing code ...
-        {game.phase === 'day_verdict' && (() => {
+        {game.phase === 'day_verdict' && activePlayer && (() => {
           const mv = roomData?.verdictVotes?.[activePlayer.id];
           const offlineJurors = isHostPlaying ? game.players.filter((p) => !p.isRemote && p.alive && p.id !== game.accusedId) : [];
           return (
@@ -530,7 +566,7 @@ function LobbyView({
         {isHostEngine && !simPlayerId && !game && (
           <LobbyView
             roomCode={roomCode} joinUrl={joinUrl} syncStatus={syncStatus} copiedLink={copiedLink}
-            onCopyLink={() => { navigator.clipboard?.writeText(joinUrl); setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2000); }}
+            onCopyLink={async () => { try { await navigator.clipboard.writeText(joinUrl); setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2000); } catch (e) {} }}
             onRefreshCode={() => setConfirmModal({ title: 'Tạo mã phòng mới?', message: 'Người chơi đã vào phòng hiện tại sẽ phải vào lại bằng mã mới.', onConfirm: () => { setConfirmModal(null); createNewHostRoom(); } })} onLeaveRoom={handleLeaveRoom}
             lobbyPlayers={lobbyPlayers} offlineName={offlineName} setOfflineName={setOfflineName}
             onAddOffline={handleAddOffline} onLoadSample8={handleLoadSample8}
@@ -603,7 +639,7 @@ function LobbyView({
                     <div className="space-y-3">
                       <button disabled={!history.length} onClick={handleUndo} className="w-full p-3.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-sm disabled:opacity-40 flex items-center justify-center gap-2"><Undo2 className="w-4 h-4" /> Hoàn tác bước trước ({history.length})</button>
                       <button onClick={() => { setGmOpen(false); skipStepNow(); }} className="w-full p-3.5 rounded-xl bg-purple-900/60 border border-purple-400/40 text-purple-200 font-bold text-sm flex items-center justify-center gap-2"><SkipForward className="w-4 h-4" /> Bỏ qua bước hiện tại</button>
-                      <button onClick={() => { setGmOpen(false); patchRoom({ status: 'lobby', game: null, roleClaims: {}, reclaimRequests: {} }); }} className="w-full p-3.5 rounded-xl bg-red-950/70 border border-red-500/50 text-red-300 font-bold text-sm flex items-center justify-center gap-2"><RotateCcw className="w-4 h-4" /> Hủy ván & Về Sảnh Chờ</button>
+                      <button onClick={() => { setGmOpen(false); setConfirmModal({ title: 'Hủy ván & về Sảnh Chờ?', message: 'Toàn bộ tiến trình ván hiện tại sẽ bị xóa và không thể hoàn tác.', onConfirm: () => { setConfirmModal(null); patchRoom({ status: 'lobby', game: null, roleClaims: {}, reclaimRequests: {}, votes: {}, verdictVotes: {}, roleAck: {}, remoteActions: {}, hunterAction: null, discussionReady: {}, runoffIds: deleteField() }); } }); }} className="w-full p-3.5 rounded-xl bg-red-950/70 border border-red-500/50 text-red-300 font-bold text-sm flex items-center justify-center gap-2"><RotateCcw className="w-4 h-4" /> Hủy ván & Về Sảnh Chờ</button>
                     </div>
                   )}
                 </>
