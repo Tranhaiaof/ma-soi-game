@@ -381,8 +381,8 @@ function encodeQrMatrix(text) {
   return bestGrid;
 }
 
-function QRCodeSVG({ value, text, size = 148 }) {
-  const qrData = value || text || window.location.href;
+function QrCodeSvg({ value, text, url, data, size = 148 }) {
+  const qrData = value || text || url || data || window.location.href;
   return (
     <img
       src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=${encodeURIComponent(qrData)}`}
