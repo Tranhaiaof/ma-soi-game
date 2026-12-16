@@ -697,10 +697,8 @@ function LobbyView({
                   </button>
                   <input
                     type="text"
-                    key={`${lp.id}_${lp.name}`}
-                    defaultValue={lp.name}
-                    onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== lp.name) onRenamePlayer(lp.id, v); }}
-                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                    value={lp.name}
+                    onChange={(e) => onRenamePlayer(lp.id, e.target.value)}
                     className="bg-transparent text-xs font-bold text-white w-full min-w-0 focus:outline-none focus:text-amber-200"
                   />
                   <span
@@ -1007,8 +1005,6 @@ export default function App() {
   const [autoPaused, setAutoPaused] = useState(false);
   const [autoCountdown, setAutoCountdown] = useState(0);
   const [autoTotal, setAutoTotal] = useState(1);
-  const [autoKey, setAutoKey] = useState('');
-  const [nightResting, setNightResting] = useState(false);
 
   // Lobby Local State
   const [offlineName, setOfflineName] = useState('');
@@ -1074,7 +1070,6 @@ export default function App() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.roomCode) setSavedSession(parsed);
-        if (parsed?.mode === 'player' && parsed.playerId && parsed.roomCode === getUrlRoomCode()) setMyPlayerId(parsed.playerId);
       }
     } catch (e) {}
   }, []);
@@ -1142,6 +1137,7 @@ export default function App() {
 
   // Audio Sync
   const game = roomData?.game || null;
+  const nightResting = Boolean(game?.nightResting);
   const isNightVisual = !game || game.phase === 'role_reveal' || game.phase === 'night';
   useEffect(() => { soundEngine.sfxEnabled = sfxEnabled; }, [sfxEnabled]);
   useEffect(() => {
@@ -1184,6 +1180,7 @@ export default function App() {
   const createNewHostRoom = async () => {
     if (!user) return;
     soundEngine.playClick();
+    setSetupError('');
     const code = generateRoomCode();
     const initial = {};
     for (let i = 0; i < 6; i++) {
@@ -1194,12 +1191,12 @@ export default function App() {
       await setDoc(roomRef(code), {
         roomCode: code, hostUid: user.uid, status: 'lobby',
         remotePlayers: initial, game: null, roleAck: {}, remoteActions: {},
-        hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {}, runoffIds: null,
+        hunterAction: null, discussionReady: {}, votes: {}, verdictVotes: {},
         createdAt: Date.now(), updatedAt: Date.now(),
       });
     } catch (e) {
       console.error('Create room error:', e);
-      setSetupError('Không tạo được phòng. Kiểm tra Anonymous Auth và Firestore Rules.');
+      setSetupError('Không tạo được phòng. Vui lòng kiểm tra kết nối mạng hoặc quyền truy cập Firebase.');
       return;
     }
     setRoomCode(code);
@@ -1220,7 +1217,6 @@ export default function App() {
     try {
       const snap = await getDoc(roomRef(code));
       if (!snap.exists()) return setJoinError(`Không tìm thấy phòng #${code}.`);
-      if (snap.data().status === 'playing') return setJoinError('Ván đang diễn ra, không thể vào giữa chừng.');
       const pid = `rem_${user.uid.slice(0, 8)}_${Date.now().toString(36)}`;
       const existing = Object.values(snap.data().remotePlayers || {});
       await updateDoc(roomRef(code), {
@@ -1238,9 +1234,6 @@ export default function App() {
 
   const handleLeaveRoom = () => {
     soundEngine.playClick();
-    if (clientMode === 'player' && myPlayerId && roomCode && !game) {
-      patchRoom({ [`remotePlayers.${myPlayerId}`]: deleteField() });
-    }
     try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
     setSavedSession(null);
     setRoomCode('');
@@ -1267,11 +1260,7 @@ export default function App() {
       map[id] = { id, name: n, avatar: AVATARS[i % AVATARS.length].id, isRemote: false, seatOrder: i, joinedAt: Date.now() + i };
     });
     setRoleCounts(suggestRolesForCount(8));
-    const patch = {};
-    const remoteCount = lobbyPlayers.filter((p) => p.isRemote).length;
-    lobbyPlayers.filter((p) => !p.isRemote).forEach((p) => { patch[`remotePlayers.${p.id}`] = deleteField(); });
-    Object.values(map).forEach((p, i) => { patch[`remotePlayers.${p.id}`] = { ...p, seatOrder: remoteCount + i }; });
-    await patchRoom(patch);
+    await patchRoom({ remotePlayers: map });
   };
 
   const handleCycleAvatar = async (lp) => {
@@ -1289,11 +1278,12 @@ export default function App() {
     const target = idx + delta;
     if (target < 0 || target >= lobbyPlayers.length) return;
     soundEngine.playClick();
-    const arr = [...lobbyPlayers];
-    [arr[idx], arr[target]] = [arr[target], arr[idx]];
-    const patch = {};
-    arr.forEach((p, i) => { patch[`remotePlayers.${p.id}.seatOrder`] = i; });
-    await patchRoom(patch);
+    const a = lobbyPlayers[idx];
+    const b = lobbyPlayers[target];
+    await patchRoom({
+      [`remotePlayers.${a.id}.seatOrder`]: target,
+      [`remotePlayers.${b.id}.seatOrder`]: idx,
+    });
   };
 
   const handleRemovePlayer = async (id) => {
@@ -1346,11 +1336,10 @@ export default function App() {
   }, [availableChannels, activeChatChannel]);
 
   const chatSenderId = isHostView ? 'host_gm' : activePlayerId;
-  const gameChats = useMemo(() => (game?.startedAt ? chats.filter((m) => (m.ts || 0) >= game.startedAt) : chats), [chats, game?.startedAt]);
   const unreadCount = useMemo(() => {
     const allowed = new Set(availableChannels.map((c) => c.id));
-    return gameChats.filter((m) => allowed.has(m.channel) && (m.ts || 0) > lastReadTs && m.senderId !== chatSenderId).length;
-  }, [gameChats, availableChannels, lastReadTs, chatSenderId]);
+    return chats.filter((m) => allowed.has(m.channel) && (m.ts || 0) > lastReadTs && m.senderId !== chatSenderId).length;
+  }, [chats, availableChannels, lastReadTs, chatSenderId]);
 
   const chatRestriction = useMemo(() => {
     if (activeChatChannel !== 'village' || isHostView || !game || game.phase === 'game_over') return null;
@@ -1424,10 +1413,10 @@ export default function App() {
       status: 'playing',
       game: {
         phase: 'role_reveal', nightNumber: 1, dayNumber: 1, players, rules: { ...rules },
-        startedAt: Date.now(), lovers: [], doppelgangerTargetId: null, lastProtectedId: null,
+        lovers: [], doppelgangerTargetId: null, lastProtectedId: null,
         witchHealUsed: false, witchPoisonUsed: false, alphaInfectUsed: false,
         wolvesDoubleBiteNextNight: false, wolvesDoubleBiteTonight: false,
-        nightQueue: [], nightStepIndex: 0, nightActions: {},
+        nightQueue: [], nightStepIndex: 0, nightResting: false, nightActions: {},
         morningDeaths: [], pendingHunters: [], hunterReturnPhase: 'day_discussion',
         lastHunterBanner: null, accusedId: null, logs: [], victory: null,
       },
@@ -1440,7 +1429,7 @@ export default function App() {
       ...g, phase: 'night', nightNumber: nextNight, accusedId: null, lastHunterBanner: null,
       wolvesDoubleBiteTonight: g.wolvesDoubleBiteNextNight, wolvesDoubleBiteNextNight: false,
       nightActions: { protectedId: null, wolfTargets: [], alphaInfectedId: null, whiteWolfTarget: null, seerTarget: null, witchHealedId: null, witchPoisonedId: null, arsonistAction: null, skTarget: null },
-      nightStepIndex: 0,
+      nightStepIndex: 0, nightResting: false,
     };
     next.nightQueue = buildNightQueue(next);
     soundEngine.playWolfHowl();
@@ -1458,6 +1447,7 @@ export default function App() {
     if (!g) return '';
     if (g.phase === 'role_reveal') return 'Mọi người hãy nhấn giữ trên điện thoại để xem vai trò bí mật rồi bấm Đã hiểu vai.';
     if (g.phase === 'night') {
+      if (g.nightResting) return 'Đã xong lượt. Hãy nhắm mắt lại...';
       const s = g.nightQueue[g.nightStepIndex];
       const map = {
         night_intro: `Đêm thứ ${g.nightNumber} buông xuống. Cả làng hãy nhắm mắt lại...`,
@@ -1503,7 +1493,7 @@ export default function App() {
     if (sc && voiceEnabled) speakVietnamese(sc, true);
     if (game.phase === 'day_defense') soundEngine.playHeartbeat();
     if (game.phase === 'day_verdict') soundEngine.playGavel();
-  }, [isHostView, game?.phase, game?.nightStepIndex, game?.nightNumber, game?.dayNumber, voiceEnabled, getScript]);
+  }, [isHostView, game?.phase, game?.nightStepIndex, game?.nightResting, game?.nightNumber, game?.dayNumber, voiceEnabled, getScript]);
 
   const resolveNight = useCallback((g) => {
     const wp = g.players.map((p) => ({ ...p }));
@@ -1559,7 +1549,7 @@ export default function App() {
       ...g, players: res.updated, lastProtectedId: na.protectedId || null,
       wolvesDoubleBiteNextNight: g.wolvesDoubleBiteNextNight || res.triggeredWolfCub,
       morningDeaths: res.finalDeaths, pendingHunters: res.triggeredHunters,
-      hunterReturnPhase: 'day_discussion', logs: newLogs, victory,
+      hunterReturnPhase: 'day_discussion', nightResting: false, logs: newLogs, victory,
       phase: victory ? 'game_over' : 'morning_report',
     };
   }, []);
@@ -1598,19 +1588,14 @@ export default function App() {
     const restSec = game?.rules?.nightRestSeconds ?? 5;
     const isRoleStep = game?.phase === 'night' && !['night_intro', 'night_outro'].includes(game.nightQueue[game.nightStepIndex]);
     if (isRoleStep && restSec > 0 && !nightResting && game?.rules?.autoMode) {
-      setNightResting(true);
-      setAutoTotal(restSec);
-      setAutoCountdown(restSec);
-      speakVietnamese('Đã xong lượt. Hãy nhắm mắt lại...', voiceEnabled);
-      await commitGame((prev) => ({ ...prev, ...patch, nightActions: { ...prev.nightActions, ...(patch.nightActions || {}) } }), { remoteActions: {} });
+      await commitGame((prev) => ({ ...prev, ...patch, nightResting: true, nightActions: { ...prev.nightActions, ...(patch.nightActions || {}) } }), { remoteActions: {} });
       return;
     }
-    setNightResting(false);
     await commitGame((prev) => {
-      const m = { ...prev, ...patch, nightActions: { ...prev.nightActions, ...(patch.nightActions || {}) } };
+      const m = { ...prev, ...patch, nightResting: false, nightActions: { ...prev.nightActions, ...(patch.nightActions || {}) } };
       return m.nightStepIndex + 1 < m.nightQueue.length ? { ...m, nightStepIndex: m.nightStepIndex + 1 } : resolveNight(m);
     }, { remoteActions: {} });
-  }, [game, nightResting, voiceEnabled, commitGame, resolveNight]);
+  }, [game, nightResting, commitGame, resolveNight]);
 
   const proceedMorning = useCallback(async () => {
     if (!game) return;
@@ -1657,7 +1642,7 @@ export default function App() {
     soundEngine.playClick();
     setHostManualVotes({});
     setRunoffIds(null);
-    await commitGame((prev) => ({ ...prev, phase: 'day_vote', accusedId: null }), { votes: {}, discussionReady: {}, runoffIds: null });
+    await commitGame((prev) => ({ ...prev, phase: 'day_vote', accusedId: null }), { votes: {}, discussionReady: {} });
   }, [commitGame]);
 
   const mergedVotes = useMemo(() => ({ ...(roomData?.votes || {}), ...hostManualVotes }), [roomData?.votes, hostManualVotes]);
@@ -1681,7 +1666,7 @@ export default function App() {
       if (v) { soundEngine.playVictory(); return { ...prev, accusedId: null, players: res.updated, logs, victory: v, phase: 'game_over' }; }
       if (res.triggeredHunters.length > 0) return { ...prev, accusedId: null, players: res.updated, wolvesDoubleBiteNextNight: prev.wolvesDoubleBiteNextNight || res.triggeredWolfCub, pendingHunters: res.triggeredHunters, hunterReturnPhase: 'next_night', logs, phase: 'hunter_shoot' };
       return startNight({ ...prev, accusedId: null, players: res.updated, wolvesDoubleBiteNextNight: prev.wolvesDoubleBiteNextNight || res.triggeredWolfCub, logs, dayNumber: prev.dayNumber + 1 }, prev.nightNumber + 1);
-    }, { votes: {}, verdictVotes: {}, hunterAction: null, runoffIds: null });
+    }, { votes: {}, verdictVotes: {}, hunterAction: null });
   }, [commitGame, startNight]);
 
   const evaluateVotes = useCallback(async () => {
@@ -1699,7 +1684,7 @@ export default function App() {
       setRunoffIds(top);
       setHostManualVotes({});
       speakVietnamese('Hòa phiếu! Cả làng hãy bỏ phiếu lại.', voiceEnabled);
-      await patchRoom({ votes: {}, runoffIds: top });
+      await patchRoom({ votes: {} });
     } else {
       await executeLynch(null);
     }
@@ -1728,13 +1713,12 @@ export default function App() {
   // ==========================================================================
 
   const stepKey = game
-    ? `${game.phase}_${game.nightNumber}_${game.dayNumber}_${game.nightStepIndex}_${nightResting ? 'r' : 'a'}_${game.pendingHunters?.[0] || ''}_${game.accusedId || ''}_${roomData?.runoffIds ? 'rv' : ''}`
+    ? `${game.phase}_${game.nightNumber}_${game.dayNumber}_${game.nightStepIndex}_${nightResting ? 'r' : 'a'}_${game.pendingHunters?.[0] || ''}_${game.accusedId || ''}`
     : 'none';
 
   useEffect(() => {
     if (!isHostView || !game) return;
     lockRef.current = '';
-    if (game.phase !== 'night' && nightResting) { setNightResting(false); return; }
     let d = 0;
     if (nightResting) d = game.rules.nightRestSeconds ?? 5;
     else if (game.phase === 'role_reveal') d = 60;
@@ -1751,7 +1735,6 @@ export default function App() {
     else if (game.phase === 'day_verdict') d = game.rules.verdictSeconds || 25;
     setAutoTotal(Math.max(1, d));
     setAutoCountdown(d);
-    setAutoKey(stepKey);
   }, [isHostView, stepKey]);
 
   useEffect(() => {
@@ -1764,8 +1747,7 @@ export default function App() {
     if (!game) return;
     lockRef.current = stepKey;
     if (nightResting) {
-      setNightResting(false);
-      commitGame((prev) => (prev.nightStepIndex + 1 < prev.nightQueue.length ? { ...prev, nightStepIndex: prev.nightStepIndex + 1 } : resolveNight(prev)));
+      commitGame((prev) => (prev.nightStepIndex + 1 < prev.nightQueue.length ? { ...prev, nightResting: false, nightStepIndex: prev.nightStepIndex + 1 } : resolveNight({ ...prev, nightResting: false })));
       return;
     }
     if (game.phase === 'role_reveal') commitGame((prev) => startNight(prev, 1), { roleAck: {} });
@@ -1782,10 +1764,10 @@ export default function App() {
 
   // Timeout auto-advance
   useEffect(() => {
-    if (!isHostView || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || autoCountdown > 0 || autoKey !== stepKey) return;
+    if (!isHostView || !game || !game.rules.autoMode || autoPaused || game.phase === 'game_over' || autoCountdown > 0) return;
     if (lockRef.current === stepKey) return;
     skipStepNow();
-  }, [isHostView, game, autoPaused, autoCountdown, autoKey, stepKey, skipStepNow]);
+  }, [isHostView, game, autoPaused, autoCountdown, stepKey, skipStepNow]);
 
   // Early auto-advance when all required players submitted
   useEffect(() => {
@@ -1819,11 +1801,8 @@ export default function App() {
       if (jurors.length && jurors.every((p) => roomData?.verdictVotes?.[p.id])) fn = evaluateVerdict;
     }
     if (fn) {
-      const t = setTimeout(() => {
-        if (lockRef.current === stepKey) return;
-        lockRef.current = stepKey;
-        fn();
-      }, 1300);
+      lockRef.current = stepKey;
+      const t = setTimeout(fn, 1300);
       return () => clearTimeout(t);
     }
   }, [isHostView, game, autoPaused, nightResting, stepKey, currentNightStep, isDeadRoleStep, roomData?.roleAck, roomData?.remoteActions, roomData?.hunterAction, roomData?.discussionReady, roomData?.verdictVotes, mergedVotes, commitGame, startNight, advanceNight, buildPatchFromRemote, executeHunterShoot, startVoting, evaluateVotes, evaluateVerdict]);
@@ -1983,7 +1962,7 @@ export default function App() {
               {already ? <p className="text-center text-xs text-emerald-300 font-bold">✓ Đã gửi phát súng!</p> : (
                 <>
                   <div className="grid grid-cols-2 gap-2">
-                    {living.map((t) => (
+                    {living.filter((t) => t.id !== activePlayer.id).map((t) => (
                       <button key={t.id} onClick={() => setHunterPick(t.id)} className={`p-3 rounded-xl border text-left text-xs font-bold flex justify-between ${hunterPick === t.id ? 'bg-red-600 border-amber-300 text-white' : 'bg-slate-950 border-red-500/30 text-slate-200'}`}>
                         <span>{getAvatarMeta(t.avatar).icon} {t.name}</span>{hunterPick === t.id && <Crosshair className="w-4 h-4" />}
                       </button>
@@ -2002,6 +1981,14 @@ export default function App() {
         {/* NIGHT PHASE */}
         {game.phase === 'night' && (
           <div className="rounded-3xl bg-[#110c1d] border border-purple-500/35 p-5 space-y-4">
+            {game.nightResting ? (
+              <div className="text-center py-4 space-y-1.5">
+                <div className="text-3xl animate-pulse">⏳</div>
+                <h3 className="text-base font-black text-amber-300">Đã xong lượt — Hãy nhắm mắt lại...</h3>
+                <p className="text-xs text-slate-400">Chuẩn bị gọi vai trò tiếp theo.</p>
+              </div>
+            ) : (
+              <>
             {step === 'wolves' && activePlayer.role === 'little_girl' && activePlayer.alive && (
               <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-400/50 text-xs text-rose-200 text-center">👧 <strong>Bầy Sói đang thức dậy!</strong> Bạn có thể hé mắt quan sát ngoài đời thực!</div>
             )}
@@ -2024,7 +2011,21 @@ export default function App() {
                 )}
 
                 {['cupid', 'doppelganger', 'guard', 'wolves', 'serial_killer'].includes(step) && (() => {
-                  const max = step === 'cupid' ? 2 : step === 'wolves' && game.wolvesDoubleBiteTonight ? 2 : 1;
+                  const targetCandidates =
+                    step === 'wolves'
+                      ? (() => {
+                          const nonWolves = living.filter((t) => !huntsWithWolves(t));
+                          return nonWolves.length > 0 ? nonWolves : living.filter((t) => t.id !== activePlayer.id);
+                        })()
+                      : step === 'doppelganger' || step === 'serial_killer'
+                      ? living.filter((t) => t.id !== activePlayer.id)
+                      : living;
+                  const max =
+                    step === 'cupid'
+                      ? Math.min(2, targetCandidates.length)
+                      : step === 'wolves' && game.wolvesDoubleBiteTonight
+                      ? Math.min(2, targetCandidates.length)
+                      : Math.min(1, targetCandidates.length);
                   const wolfLive = step === 'wolves' ? Object.values(roomData?.remoteActions?.wolves || {}) : [];
                   const toggle = (id) => setNightPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : max === 1 ? [id] : p.length >= max ? [...p.slice(1), id] : [...p, id]));
                   return (
@@ -2035,7 +2036,7 @@ export default function App() {
                         </div>
                       )}
                       <div className="grid grid-cols-2 gap-2">
-                        {living.map((t) => {
+                        {targetCandidates.map((t) => {
                           const locked = step === 'guard' && t.id === game.lastProtectedId;
                           const picked = nightPick.includes(t.id);
                           return (
@@ -2083,7 +2084,7 @@ export default function App() {
                   !seerPeeked ? (
                     <div className="space-y-3">
                       <div className="grid grid-cols-2 gap-2">
-                        {living.map((t) => (
+                        {living.filter((t) => t.id !== activePlayer.id).map((t) => (
                           <button key={t.id} onClick={() => setNightPick([t.id])} className={`p-3 rounded-xl border text-xs font-bold ${nightPick[0] === t.id ? 'bg-purple-700 text-white' : 'bg-slate-950 border-purple-500/30 text-white'}`}>{t.name}</button>
                         ))}
                       </div>
@@ -2115,7 +2116,7 @@ export default function App() {
                       )}
                       {!game.witchPoisonUsed && (
                         <div className="grid grid-cols-2 gap-1.5">
-                          {living.map((t) => (
+                          {living.filter((t) => t.id !== activePlayer.id).map((t) => (
                             <button key={t.id} onClick={() => setWitchPoison((p) => (p === t.id ? null : t.id))} className={`p-2.5 rounded-xl border text-xs font-bold text-left ${witchPoison === t.id ? 'bg-purple-700 text-white' : 'bg-slate-950 border-purple-500/20 text-slate-300'}`}>☠️ {t.name}</button>
                           ))}
                         </div>
@@ -2134,7 +2135,7 @@ export default function App() {
                     {arsonMode === 'douse' ? (
                       <>
                         <div className="grid grid-cols-2 gap-2">
-                          {living.map((t) => (
+                          {living.filter((t) => t.id !== activePlayer.id).map((t) => (
                             <button key={t.id} onClick={() => setNightPick([t.id])} className={`p-3 rounded-xl border text-xs font-bold flex justify-between ${nightPick[0] === t.id ? 'bg-orange-600 text-white' : 'bg-slate-950 border-orange-500/25 text-white'}`}>
                               <span>{t.name}</span>{t.doused && <span>🛢️</span>}
                             </button>
@@ -2148,6 +2149,8 @@ export default function App() {
                   </div>
                 )}
               </div>
+            )}
+              </>
             )}
           </div>
         )}
@@ -2172,7 +2175,7 @@ export default function App() {
             <div className="rounded-3xl bg-[#161024] border border-amber-500/40 p-5 space-y-3">
               <h3 className="text-base font-black text-amber-300 text-center">⚖️ Bỏ Phiếu Treo Cổ</h3>
               <div className="grid grid-cols-2 gap-2">
-                {(roomData?.runoffIds ? living.filter((t) => roomData.runoffIds.includes(t.id)) : living).map((t) => (
+                {living.map((t) => (
                   <button key={t.id} onClick={() => patchRoom({ [`votes.${activePlayer.id}`]: t.id })} className={`p-3 rounded-xl border text-left text-xs font-bold flex justify-between ${myVote === t.id ? 'bg-red-600 border-red-300 text-white' : 'bg-slate-950 border-purple-500/30 text-slate-200'}`}>
                     <span>{getAvatarMeta(t.avatar).icon} {t.name}</span>{myVote === t.id && <Check className="w-4 h-4" />}
                   </button>
@@ -2341,13 +2344,25 @@ export default function App() {
               <p className="text-sm text-slate-300 max-w-xl mx-auto">Quản trò tự động bằng giọng nói tiếng Việt, 16 vai trò 3 phe, Chat Nhóm & Chat Phe bí mật, Biện hộ & Phán quyết kiểu Agrou.</p>
             </div>
 
+            {setupError && (
+              <div className="p-3.5 rounded-2xl bg-red-950/80 border border-red-500/60 text-red-200 text-xs flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                  <span>{setupError}</span>
+                </div>
+                <button type="button" onClick={() => setSetupError('')} className="p-1 text-red-300 hover:text-white shrink-0">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <button disabled={!authReady} onClick={createNewHostRoom} className="p-6 rounded-3xl bg-gradient-to-br from-red-950/90 to-[#110a1a] border-2 border-amber-500/50 hover:border-amber-300 text-left space-y-3 shadow-xl disabled:opacity-50">
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center"><Crown className="w-6 h-6 text-amber-300" /></div>
                 <h3 className="text-xl font-black text-amber-200">Tạo Phòng (Quản Trò)</h3>
                 <p className="text-xs text-slate-300">Tạo mã QR mời bạn bè, xếp ghế vòng tròn, chọn 16 vai 3 phe và bật loa Quản trò tự động.</p>
               </button>
-              <button onClick={() => setClientMode('player')} className="p-6 rounded-3xl bg-gradient-to-br from-purple-950/80 to-[#0d0a18] border-2 border-purple-500/40 hover:border-purple-300 text-left space-y-3 shadow-xl">
+              <button onClick={() => { setSetupError(''); setClientMode('player'); }} className="p-6 rounded-3xl bg-gradient-to-br from-purple-950/80 to-[#0d0a18] border-2 border-purple-500/40 hover:border-purple-300 text-left space-y-3 shadow-xl">
                 <div className="w-12 h-12 rounded-2xl bg-purple-500/20 border border-purple-400/50 flex items-center justify-center"><LogIn className="w-6 h-6 text-purple-300" /></div>
                 <h3 className="text-xl font-black text-purple-200">Vào Phòng (Người Chơi)</h3>
                 <p className="text-xs text-slate-300">Nhập mã phòng 6 ký tự, chọn Avatar, soi bài bí mật, chat phe và bỏ phiếu trực tiếp.</p>
@@ -2364,7 +2379,7 @@ export default function App() {
           <LobbyView
             roomCode={roomCode} joinUrl={joinUrl} syncStatus={syncStatus} copiedLink={copiedLink}
             onCopyLink={() => { navigator.clipboard?.writeText(joinUrl); setCopiedLink(true); setTimeout(() => setCopiedLink(false), 2000); }}
-            onRefreshCode={() => setConfirmModal({ title: 'Tạo mã phòng mới?', message: 'Người chơi đã vào phòng hiện tại sẽ phải vào lại bằng mã mới.', onConfirm: () => { setConfirmModal(null); createNewHostRoom(); } })} onLeaveRoom={handleLeaveRoom}
+            onRefreshCode={createNewHostRoom} onLeaveRoom={handleLeaveRoom}
             lobbyPlayers={lobbyPlayers} offlineName={offlineName} setOfflineName={setOfflineName}
             onAddOffline={handleAddOffline} onLoadSample8={handleLoadSample8}
             onCycleAvatar={handleCycleAvatar} onRenamePlayer={handleRenamePlayer}
@@ -2396,78 +2411,46 @@ export default function App() {
                     {game.players.map((p) => (
                       <div key={p.id} className={`p-3 rounded-2xl border flex items-center justify-between ${ack[p.id] ? 'bg-emerald-950/40 border-emerald-500/50' : 'bg-slate-950/70 border-purple-500/30'}`}>
                         <span className="font-bold text-sm text-white">{getAvatarMeta(p.avatar).icon} {p.name}</span>
-                        <button onClick={() => setSimPlayerId(p.id)} className="px-3 py-1.5 rounded-xl bg-purple-800/70 text-xs font-bold text-white flex items-center gap-1"><Eye className="w-3.5 h-3.5" /> Mở thẻ</button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {game.phase === 'night' && (
-              <div className="rounded-2xl bg-[#120e1e] border border-amber-500/35 p-5 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] uppercase font-bold text-amber-400">Đêm {game.nightNumber} • {nightResting ? 'Nghỉ chuyển bước' : `Bước ${game.nightStepIndex + 1}/${game.nightQueue.length}`}</p>
-                    <p className="mt-1 text-sm italic text-amber-100">“{nightResting ? 'Đã xong lượt. Hãy nhắm mắt lại...' : getScript(game)}”</p>
-                  </div>
-                  <button onClick={() => speakVietnamese(getScript(game), true)} className="p-2.5 rounded-xl bg-purple-800/60 text-amber-200"><Volume2 className="w-4 h-4" /></button>
-                </div>
-                {rules.tabletopMode ? (
-                  <p className="text-xs text-emerald-300 pt-2 border-t border-emerald-500/20">🖥️ Chế độ <strong>Giữa bàn</strong> đang BẬT — ẩn toàn bộ tín hiệu bí mật.</p>
-                ) : (
-                  !nightResting && !isDeadRoleStep && (
-                    <div className="flex items-center justify-between pt-2 border-t border-purple-500/20 text-xs">
-                      <span className="text-emerald-300 font-bold">📱 Tín hiệu nhận được: {Object.keys(roomData?.remoteActions?.[currentNightStep] || {}).length}</span>
-                      <button onClick={skipStepNow} className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-black">Chốt & Tiếp tục</button>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-
-            {game.phase === 'morning_report' && (
-              <div className="rounded-3xl bg-[#20111b] border border-amber-500/40 p-5 text-center space-y-4">
-                <h2 className="text-2xl font-black text-amber-200">{game.morningDeaths.length === 0 ? '🌅 Đêm Bình Yên!' : '⚰️ Ngôi Làng Có Tang Sự!'}</h2>
-                {game.morningDeaths.map((d) => (
-                  <div key={d.id} className="p-3 rounded-xl bg-red-950/60 border border-red-500/50 flex justify-between text-sm">
-                    <span className="font-black text-white">💀 {d.name}</span>
-                    {game.rules.showDeathCause && <span className="text-xs text-red-300">{d.reason}</span>}
-                  </div>
-                ))}
-                <button onClick={proceedMorning} className="w-full py-3 rounded-xl bg-amber-500 text-slate-950 font-black text-sm">Tiếp tục ({autoCountdown}s)</button>
-              </div>
-            )}
-
-            {game.phase === 'hunter_shoot' && (() => {
-              const h = game.players.find((p) => p.id === game.pendingHunters[0]);
+            {game.phase === 'day_vote' && (() => {
+              const offlineVoters = game.players.filter((p) => !p.isRemote && p.alive);
+              const voteCandidates = runoffIds
+                ? game.players.filter((p) => p.alive && runoffIds.includes(p.id))
+                : game.players.filter((p) => p.alive);
               return (
-                <div className="rounded-3xl bg-orange-950/70 border-2 border-orange-500 p-5 text-center space-y-3">
-                  <h2 className="text-xl font-black text-orange-300">🔫 THỢ SĂN {h?.name} ĐANG NGẮM BẮN ({autoCountdown}s)</h2>
-                  <p className="text-xs text-slate-200">Thợ săn chọn mục tiêu ngay trên điện thoại. Nếu Thợ săn chơi offline, bấm nút bên dưới:</p>
-                  <button onClick={() => setSimPlayerId(h?.id)} className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-black">Mở bảng bắn cho {h?.name}</button>
+                <div className="rounded-2xl bg-[#181024] border border-amber-500/40 p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-black text-amber-200">{runoffIds ? 'Bỏ Phiếu Lại (Hòa)' : `Bỏ Phiếu Ngày ${game.dayNumber}`}</h2>
+                      <p className="text-xs text-slate-400">Đã bỏ phiếu: <strong className="text-amber-300">{Object.keys(mergedVotes).length}/{game.players.filter((p) => p.alive).length}</strong></p>
+                    </div>
+                    <button onClick={evaluateVotes} className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-xs font-black">Chốt phiếu ngay</button>
+                  </div>
+                  {offlineVoters.length > 0 && (
+                    <div className="pt-3 border-t border-purple-500/25 space-y-2">
+                      <p className="text-xs font-black text-amber-300">📝 Nhập phiếu cho người chơi Offline</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {offlineVoters.map((p) => (
+                          <div key={p.id} className="p-2.5 rounded-xl bg-slate-950/70 border border-purple-500/25 flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-white truncate">{getAvatarMeta(p.avatar).icon} {p.name}</span>
+                            <select
+                              value={roomData?.votes?.[p.id] || ''}
+                              onChange={(e) => patchRoom({ [`votes.${p.id}`]: e.target.value ? e.target.value : deleteField() })}
+                              className="bg-slate-900 border border-purple-500/40 rounded-lg px-2 py-1.5 text-xs text-amber-200 focus:outline-none focus:border-amber-400"
+                            >
+                              <option value="">-- Chưa bỏ phiếu --</option>
+                              {voteCandidates.map((c) => (
+                                <option key={c.id} value={c.id}>{c.name}</option>
+                              ))}
+                              <option value="skip">Phiếu trắng</option>
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
-
-            {game.phase === 'day_discussion' && (
-              <div className="rounded-3xl bg-[#181024] border border-amber-500/35 p-5 text-center space-y-3">
-                <p className="text-xs font-bold text-amber-300">Thảo luận Ngày {game.dayNumber} • Sẵn sàng: {Object.keys(roomData?.discussionReady || {}).length}/{game.players.filter((p) => p.alive).length}</p>
-                {game.lastHunterBanner && <p className="p-2.5 rounded-xl bg-red-950/60 text-xs text-red-200 font-bold">{game.lastHunterBanner}</p>}
-                <div className="text-5xl font-black font-mono text-amber-300">{String(Math.floor(autoCountdown / 60)).padStart(2, '0')}:{String(autoCountdown % 60).padStart(2, '0')}</div>
-                <button onClick={startVoting} className="w-full py-3.5 rounded-xl bg-gradient-to-r from-red-700 to-amber-600 text-white font-black text-sm">⚖️ CHUYỂN SANG BỎ PHIẾU</button>
-              </div>
-            )}
-
-            {game.phase === 'day_vote' && (
-              <div className="rounded-2xl bg-[#181024] border border-amber-500/40 p-5 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-black text-amber-200">{runoffIds ? 'Bỏ Phiếu Lại (Hòa)' : `Bỏ Phiếu Ngày ${game.dayNumber}`}</h2>
-                  <p className="text-xs text-slate-400">Đã bỏ phiếu: <strong className="text-amber-300">{Object.keys(mergedVotes).length}/{game.players.filter((p) => p.alive).length}</strong></p>
-                </div>
-                <button onClick={evaluateVotes} className="px-4 py-2.5 rounded-xl bg-red-600 text-white text-xs font-black">Chốt phiếu ngay</button>
-              </div>
-            )}
 
             {game.phase === 'day_defense' && (
               <div className="rounded-3xl bg-red-950/80 border-2 border-red-500/70 p-5 text-center space-y-3">
@@ -2479,6 +2462,7 @@ export default function App() {
 
             {game.phase === 'day_verdict' && (() => {
               const vm = roomData?.verdictVotes || {};
+              const offlineJurors = game.players.filter((p) => !p.isRemote && p.alive && p.id !== game.accusedId);
               return (
                 <div className="rounded-3xl bg-[#180d1a] border-2 border-amber-500/60 p-5 text-center space-y-4">
                   <h2 className="text-xl font-black text-amber-300">⚖️ PHÁN QUYẾT: {game.players.find((p) => p.id === game.accusedId)?.name}</h2>
@@ -2486,6 +2470,37 @@ export default function App() {
                     <div className="p-3 rounded-2xl bg-red-950/70 border border-red-500/50"><p className="text-xs text-red-300 font-bold">⚖️ TREO CỔ</p><p className="text-3xl font-black text-white">{Object.values(vm).filter((v) => v === 'guilty').length}</p></div>
                     <div className="p-3 rounded-2xl bg-emerald-950/70 border border-emerald-500/50"><p className="text-xs text-emerald-300 font-bold">🕊️ THA THỨ</p><p className="text-3xl font-black text-white">{Object.values(vm).filter((v) => v === 'innocent').length}</p></div>
                   </div>
+                  {offlineJurors.length > 0 && (
+                    <div className="pt-3 border-t border-amber-500/25 text-left space-y-2">
+                      <p className="text-xs font-black text-amber-300 text-center">📝 Phán quyết cho người chơi Offline</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {offlineJurors.map((p) => {
+                          const curV = vm[p.id];
+                          return (
+                            <div key={p.id} className="p-2.5 rounded-xl bg-slate-950/75 border border-purple-500/25 flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-white truncate">{getAvatarMeta(p.avatar).icon} {p.name}</span>
+                              <div className="flex gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => patchRoom({ [`verdictVotes.${p.id}`]: 'guilty' })}
+                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border ${curV === 'guilty' ? 'bg-red-600 border-amber-300 text-white' : 'bg-red-950/60 border-red-500/40 text-red-200'}`}
+                                >
+                                  ⚖️ Treo cổ
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => patchRoom({ [`verdictVotes.${p.id}`]: 'innocent' })}
+                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border ${curV === 'innocent' ? 'bg-emerald-600 border-amber-300 text-white' : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'}`}
+                                >
+                                  🕊️ Tha thứ
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <button onClick={evaluateVerdict} className="px-6 py-2.5 rounded-xl bg-red-600 text-white font-black text-xs">Công bố kết quả</button>
                 </div>
               );
@@ -2542,7 +2557,7 @@ export default function App() {
       <ChatDrawer
         open={chatOpen} onClose={() => { setChatOpen(false); setLastReadTs(Date.now()); }}
         channels={availableChannels} activeChannel={activeChatChannel} setActiveChannel={setActiveChatChannel}
-        chats={gameChats} senderId={chatSenderId} restriction={chatRestriction}
+        chats={chats} senderId={chatSenderId} restriction={chatRestriction}
         input={chatInput} setInput={setChatInput} onSend={handleSendChat}
       />
 
